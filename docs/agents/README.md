@@ -2,7 +2,7 @@
 
 ## Issue tracker
 
-Issues: GitHub Issues (`PiratBolot/ai-for-developers-project-386`) через `gh` CLI. См. [issue-tracker.md](./issue-tracker.md).
+Issues: GitHub Issues (`PiratBolot/ai-for-developers-project-387`) через `gh` CLI. См. [issue-tracker.md](./issue-tracker.md). Репозиторий скопирован из первого проекта `PiratBolot/ai-for-developers-project-386`: его issues и ADR — исторический источник решений, ссылки на `386#N` намеренные.
 
 ## Triage labels
 

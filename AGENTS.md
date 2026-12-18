@@ -2,6 +2,7 @@
 
 ## Карта репозитория
 
+- Репозиторий скопирован из первого проекта [`PiratBolot/ai-for-developers-project-386`](https://github.com/PiratBolot/ai-for-developers-project-386). ADR в `docs/adr/` — исторические решения оттуда; ссылки на issues `386#N` (внутри ADR — на `github.com/PiratBolot/ai-for-developers-project-386/issues/N`) намеренные, не переписывать на `387`. Новые issues и спецификации — только в `387` (подробнее в `docs/agents/issue-tracker.md`).
 - `api/main.tsp` — источник контракта. TypeSpec генерирует `api/generated/openapi.yaml` и `packages/api-client` (`@call-calendar/api-client`); сгенерированное коммитится и руками не правится. Эмиттера для Kotlin/Spring у TypeSpec нет — backend пишется по контракту вручную.
 - `backend/` — Spring Boot 4.2, Kotlin, Java 25, Maven; Spring Data JDBC, Liquibase, Testcontainers.
 - `frontend/` — Vite + React + TypeScript (`@call-calendar/web`); dev-прокси `/api`.

@@ -4,6 +4,8 @@ How the engineering skills should consume this repo's domain documentation when 
 
 Layout: **single-context**. One `GLOSSARY.md` at the repo root and system-wide ADRs in `docs/adr/`.
 
+This repository (`PiratBolot/ai-for-developers-project-387`) was copied from the first project, [`PiratBolot/ai-for-developers-project-386`](https://github.com/PiratBolot/ai-for-developers-project-386). The ADRs in `docs/adr/` are historical decisions carried over from `386`: they are not rewritten for `387`, and their issue links (`#N`, `386#N`) point to the `386` tracker, where those discussions and the original specification live.
+
 ## Before exploring, read these
 
 - **`GLOSSARY.md`** at the repo root.

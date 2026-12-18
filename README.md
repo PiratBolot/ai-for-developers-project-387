@@ -1,7 +1,7 @@
 # Календарь звонков
 
-[![hexlet-check](https://github.com/PiratBolot/ai-for-developers-project-386/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/PiratBolot/ai-for-developers-project-386/actions/workflows/hexlet-check.yml)
-[![ci](https://github.com/PiratBolot/ai-for-developers-project-386/actions/workflows/ci.yml/badge.svg)](https://github.com/PiratBolot/ai-for-developers-project-386/actions/workflows/ci.yml)
+[![hexlet-check](https://github.com/PiratBolot/ai-for-developers-project-387/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/PiratBolot/ai-for-developers-project-387/actions/workflows/hexlet-check.yml)
+[![ci](https://github.com/PiratBolot/ai-for-developers-project-387/actions/workflows/ci.yml/badge.svg)](https://github.com/PiratBolot/ai-for-developers-project-387/actions/workflows/ci.yml)
 
 Сервис бронирования календаря (учебный проект [Хекслета](https://ru.hexlet.io/programs/ai-for-developers)).
 
@@ -53,8 +53,8 @@
 ## Установка
 
 ```bash
-git clone https://github.com/PiratBolot/ai-for-developers-project-386.git
-cd ai-for-developers-project-386
+git clone https://github.com/PiratBolot/ai-for-developers-project-387.git
+cd ai-for-developers-project-387
 mise install
 pnpm install
 cp .env.example .env   # при необходимости
@@ -82,7 +82,7 @@ hk install --mise
 
 ## Деплой
 
-Демо для проверки: **https://ai-for-developers-project-386-odqd.onrender.com** (Render, free-план).
+Демо для проверки: **https://ai-for-developers-project-387-odqd.onrender.com** (Render, free-план).
 
 Корневой [`Dockerfile`](./Dockerfile) собирает всё приложение в один контейнер без внешних зависимостей:
 

@@ -1,6 +1,14 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues in `PiratBolot/ai-for-developers-project-386`. Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues in `PiratBolot/ai-for-developers-project-387`. Use the `gh` CLI for all operations.
+
+## History: first project (386)
+
+This repository was copied from the first project, [`PiratBolot/ai-for-developers-project-386`](https://github.com/PiratBolot/ai-for-developers-project-386). Its issues (`#1`–`#33`) are the historical source: the decisions map (`#2`), research/grilling/prototype tickets (`#12`–`#22`) and the original specification (`#23`). They stay in `386` and are not copied or transferred to `387`.
+
+- Links to `PiratBolot/ai-for-developers-project-386#N` (including inside historical ADRs in `docs/adr/`) are intentional references to that archive, not broken links. Do not rewrite them to `387`.
+- Bare `#N` references in `docs/adr/` are also expected to point to `386`; new text should use the full `386#N` link form when citing historical decisions.
+- File new issues, specs and implementation tickets only in `387`. If the current project needs its own spec, create a new issue in `387` and link `386#23` as the original source.
 
 ## Conventions
 
