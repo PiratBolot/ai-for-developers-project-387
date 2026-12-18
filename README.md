@@ -82,7 +82,7 @@ hk install --mise
 
 ## Деплой
 
-Демо для проверки: **https://ai-for-developers-project-387-odqd.onrender.com** (Render, free-план).
+Демо для проверки: **https://ai-for-developers-project-387-p4od.onrender.com** (Render, free-план).
 
 Корневой [`Dockerfile`](./Dockerfile) собирает всё приложение в один контейнер без внешних зависимостей:
 
