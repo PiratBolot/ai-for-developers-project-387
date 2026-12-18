@@ -1,0 +1,59 @@
+databaseChangeLog:
+  - changeSet:
+      id: 003-create-availability
+      author: ru.piratbolot.ai
+      changes:
+        - createTable:
+            tableName: availability_settings
+            columns:
+              - column:
+                  name: id
+                  type: smallint
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: timezone
+                  type: varchar(100)
+                  constraints:
+                    nullable: false
+        - createTable:
+            tableName: availability_interval
+            columns:
+              - column:
+                  name: day_of_week
+                  type: smallint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: start_minute
+                  type: smallint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: end_minute
+                  type: smallint
+                  constraints:
+                    nullable: false
+        - sql:
+            sql: >-
+              ALTER TABLE availability_settings
+                ADD CONSTRAINT availability_settings_single_row CHECK (id = 1);
+        - sql:
+            sql: >-
+              ALTER TABLE availability_interval
+                ADD CONSTRAINT availability_interval_pk
+                  PRIMARY KEY (day_of_week, start_minute, end_minute),
+                ADD CONSTRAINT availability_interval_day_check
+                  CHECK (day_of_week BETWEEN 1 AND 7),
+                ADD CONSTRAINT availability_interval_bounds_check
+                  CHECK (start_minute >= 0 AND start_minute <= 1439
+                     AND end_minute >= 1 AND end_minute <= 1440
+                     AND start_minute < end_minute);
+        - sql:
+            sql: >-
+              INSERT INTO availability_settings (id, timezone) VALUES (1, 'Europe/Moscow');
+        - sql:
+            sql: >-
+              INSERT INTO availability_interval (day_of_week, start_minute, end_minute)
+              VALUES (1, 540, 1020), (2, 540, 1020), (3, 540, 1020), (4, 540, 1020), (5, 540, 1020)

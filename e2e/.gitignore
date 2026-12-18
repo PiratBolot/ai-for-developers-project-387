@@ -1,0 +1,4 @@
+# Playwright (e2e): артефакты прогона
+test-results/
+playwright-report/
+blob-report/

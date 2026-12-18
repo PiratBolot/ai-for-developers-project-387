@@ -1,0 +1,151 @@
+[settings]
+experimental = true
+
+[tools]
+java = "25"
+node = "26"
+pnpm = "10.24.0"
+hk = "1.48.0"
+"aqua:hadolint/hadolint" = "2.13.1"
+"aqua:crate-ci/typos" = "1.29.5"
+"aqua:astral-sh/uv" = "0.13.13"
+jactionlint = "2.7.0"
+"aqua:daveshanley/vacuum" = "0.16.8"
+
+[env]
+HK_MISE = "1"
+
+[hooks]
+# Требует `mise activate` в shell (bash/zsh/fish)
+enter = "mise install"
+# После mise install — зависимости монорепо (не требует activate)
+postinstall = "pnpm install"
+
+[tasks.check]
+description = "Полный прогон (как в CI; состав = .github/workflows/ci.yml)"
+depends = [
+  "pre-commit",
+  "workflows:lint",
+  "docker:lint",
+  "docs:typos",
+  "api:vacuum",
+  "api:drift",
+  "api:contract",
+  "backend:verify",
+  "frontend:test",
+  "e2e",
+]
+
+[tasks.pre-commit]
+description = "Быстрые проверки для git pre-commit"
+depends = [
+  "api:lint",
+  "syncpack:lint",
+  "backend:ktlint",
+  "frontend:lint",
+  "frontend:format:check",
+  "frontend:typecheck",
+  "e2e:typecheck",
+]
+
+[tasks.commitlint]
+description = "Conventional Commits; hk вызывает: mise run commitlint -- <путь к msg-файлу>"
+run = '''
+#!/usr/bin/env bash
+pnpm exec commitlint --edit "$1"
+'''
+
+[tasks."api:lint"]
+description = "TypeSpec compile (контракт + SDK)"
+run = "pnpm api:lint"
+
+[tasks."api:vacuum"]
+description = "Линт OpenAPI (vacuum)"
+run = "pnpm api:vacuum"
+
+[tasks."api:drift"]
+description = "Сгенерированный SDK/OpenAPI совпадает с git"
+run = "pnpm api:drift"
+
+[tasks."api:contract"]
+description = "Конформанс контракта: schemathesis против живого backend (нужен Docker)"
+# mise гонит check параллельно: прогон поднимает ещё один Maven (spring-boot:run),
+# а два Maven не должны делить ~/.m2 — ставим его после backend:verify.
+depends = ["backend:verify"]
+run = "node scripts/api-contract.mjs"
+
+[tasks.e2e]
+description = "Браузерный E2E: Playwright против реального стека (нужен Docker)"
+# Скрипт сам собирает фронт (vite build → vite preview) и поднимает стек:
+# Postgres + backend + preview → готовность → прогон → teardown. Прогон
+# поднимает ещё один Maven (spring-boot:run) — два Maven не должны делить
+# ~/.m2, поэтому e2e строго после api:contract (как у него — после
+# backend:verify); типы фронта к этому моменту проверит frontend:check.
+depends = ["api:contract", "frontend:check"]
+run = "node scripts/e2e.mjs"
+
+[tasks."e2e:typecheck"]
+description = "TypeScript check для E2E (Playwright)"
+run = "pnpm --filter @call-calendar/e2e typecheck"
+
+[tasks."api:generate"]
+description = "Перегенерация OpenAPI и @call-calendar/api-client"
+run = "pnpm api:generate"
+
+[tasks."api-client:build"]
+description = "tsc для @call-calendar/api-client (нужен frontend:typecheck)"
+depends = ["api:lint"]
+run = "pnpm --filter @call-calendar/api-client build"
+
+[tasks."syncpack:lint"]
+description = "Версии зависимостей в pnpm workspace"
+run = "pnpm syncpack:lint"
+
+[tasks."workflows:lint"]
+description = "GitHub Actions workflows"
+run = "pnpm workflows:lint"
+
+[tasks."docker:lint"]
+description = "Hadolint для Dockerfile'ов (корневой и backend)"
+run = "pnpm docker:lint"
+
+[tasks."docs:typos"]
+description = "Опечатки в markdown и тексте"
+run = "pnpm docs:typos"
+
+[tasks."backend:verify"]
+description = "Maven verify (ktlint, unit/integration tests)"
+dir = "backend"
+run = "./mvnw verify"
+run_windows = "mvnw.cmd verify"
+
+[tasks."backend:ktlint"]
+description = "Kotlin style (без тестов)"
+dir = "backend"
+run = "./mvnw ktlint:check"
+run_windows = "mvnw.cmd ktlint:check"
+
+[tasks."frontend:check"]
+description = "Oxlint, oxfmt, typecheck, Vitest + сборка api-client"
+run = "pnpm frontend:check"
+
+[tasks."frontend:lint"]
+description = "Oxlint для frontend"
+run = "pnpm frontend:lint"
+
+[tasks."frontend:format:check"]
+description = "oxfmt --check для frontend"
+run = "pnpm frontend:format:check"
+
+[tasks."frontend:typecheck"]
+description = "TypeScript check для frontend"
+depends = ["api-client:build"]
+run = "pnpm frontend:typecheck"
+
+[tasks."frontend:test"]
+description = "Vitest"
+run = "pnpm frontend:test"
+
+[tasks.dev]
+description = "Поднять только PostgreSQL (backend и frontend — отдельно)"
+run = "docker compose up postgres -d"

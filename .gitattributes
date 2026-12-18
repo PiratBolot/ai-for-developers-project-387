@@ -1,0 +1,13 @@
+# Одна политика концов строк: LF в репо и в рабочей копии на любой ОС.
+# text=auto: бинарники определяются по содержимому и не трогаются.
+* text=auto eol=lf
+
+# Windows-скрипты требуют CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Бинарники — явно (на всякий случай, text=auto уже щадит их)
+*.jar binary
+*.png binary
+*.ico binary
+*.woff2 binary

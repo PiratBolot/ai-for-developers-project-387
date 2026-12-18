@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/changes/001-scaffold.yaml
+  - include:
+      file: db/changelog/changes/002-meeting-types.yaml
+  - include:
+      file: db/changelog/changes/003-availability.yaml
+  - include:
+      file: db/changelog/changes/004-meetings.yaml

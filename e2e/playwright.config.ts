@@ -1,0 +1,23 @@
+// Конфиг E2E (тикет #30, ADR-0008): один headless Chromium, один happy-path
+// сценарий. Стек поднимает scripts/e2e.mjs — адрес собранного vite preview
+// приходит окружением (E2E_BASE_URL); без него — дефолт локального прогона
+// `pnpm --filter @call-calendar/e2e test` против стека на дефолтных портах.
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "tests",
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  forbidOnly: true,
+  // Один сценарий, один воркер — E2E не про параллельность (ADR-0008)
+  workers: 1,
+  fullyParallel: false,
+  reporter: "list",
+  use: {
+    baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:4173",
+    headless: true,
+    trace: "retain-on-failure",
+  },
+  // Один headless Chromium — мультибраузер вне скоупа спеки
+  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+});

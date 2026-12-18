@@ -1,0 +1,314 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { BookPage } from "./BookPage";
+import { ApiError, type MeetingDto, type MeetingTypeDto } from "@/lib/api";
+import { bookingWindow, dayChipParts } from "@/lib/time";
+
+vi.mock("@/lib/api", () => ({
+  ApiError: class MockApiError extends Error {
+    readonly status: number;
+    readonly code: string;
+    readonly errors?: Array<{ field: string; code: string; message: string }>;
+
+    constructor(
+      status: number,
+      code: string,
+      message: string,
+      errors?: Array<{ field: string; code: string; message: string }>,
+    ) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.code = code;
+      this.errors = errors;
+    }
+  },
+  listMeetingTypes: vi.fn(),
+  getAvailability: vi.fn(),
+  listSlots: vi.fn(),
+  createMeeting: vi.fn(),
+}));
+
+import { createMeeting, getAvailability, listMeetingTypes, listSlots } from "@/lib/api";
+
+const mockedTypes = vi.mocked(listMeetingTypes);
+const mockedAvailability = vi.mocked(getAvailability);
+const mockedSlots = vi.mocked(listSlots);
+const mockedCreate = vi.mocked(createMeeting);
+
+// 2026-12-07T10:00Z — понедельник, 13:00 по Europe/Moscow
+const FIXED_NOW = Date.UTC(2026, 11, 7, 10, 0);
+const window = bookingWindow("Europe/Moscow", FIXED_NOW);
+const busyDate = window[2];
+
+const types: MeetingTypeDto[] = [
+  {
+    id: "0198f6a1-7a2b-7000-8000-000000000001",
+    name: "Вводная встреча",
+    description: "Знакомимся, обсуждаем задачу и договариваемся о следующем шаге.",
+    durationMinutes: 30,
+  },
+  {
+    id: "0198f6a1-7a2b-7000-8000-000000000002",
+    name: "Разбор кода",
+    description: "Совместно смотрим ваш код или архитектуру и собираем рекомендации.",
+    durationMinutes: 60,
+  },
+];
+
+const seededAvailability = {
+  timezone: "Europe/Moscow",
+  monday: [{ start: "09:00", end: "17:00" }],
+  tuesday: [{ start: "09:00", end: "17:00" }],
+  wednesday: [{ start: "09:00", end: "17:00" }],
+  thursday: [{ start: "09:00", end: "17:00" }],
+  friday: [{ start: "09:00", end: "17:00" }],
+  saturday: [],
+  sunday: [],
+};
+
+/** Занят день без Доступности (сб/вс) и день с вычтенными Встречами. */
+function startsFor(date: string): string[] {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  if (weekday === 0 || weekday === 6 || date === busyDate) {
+    return [];
+  }
+  return ["09:00", "10:00"];
+}
+
+function chip(date: string) {
+  const parts = dayChipParts(date);
+  return screen.getByRole("button", { name: new RegExp(`^${parts.weekday}, ${parts.day} `) });
+}
+
+describe("BookPage", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: FIXED_NOW, shouldAdvanceTime: true });
+    mockedTypes.mockResolvedValue(types);
+    mockedAvailability.mockResolvedValue(seededAvailability);
+    mockedSlots.mockImplementation((_typeId, date) => {
+      return Promise.resolve({ date, timezone: "Europe/Moscow", starts: startsFor(date) });
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("lists meeting types with name, description and duration", async () => {
+    render(<BookPage />);
+
+    expect(await screen.findByText("Вводная встреча")).toBeTruthy();
+    expect(
+      screen.getByText("Знакомимся, обсуждаем задачу и договариваемся о следующем шаге."),
+    ).toBeTruthy();
+    expect(screen.getByText("30 мин")).toBeTruthy();
+    expect(screen.getByText("Разбор кода")).toBeTruthy();
+    expect(screen.getByText("60 мин")).toBeTruthy();
+  });
+
+  it("after picking a type shows the 14-day window with today labeled as a word", async () => {
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+
+    const chips = await screen.findAllByRole("button", {
+      name: /— (Слотов нет|есть Слоты)$/,
+    });
+    expect(chips.length).toBe(14);
+    // «Сегодня» помечена словом вместо месяца
+    expect(chip(window[0]).textContent).toContain("сегодня");
+    expect(chip(window[0]).getAttribute("aria-label")).toContain("сегодня");
+    expect(chip(window[1]).textContent).not.toContain("сегодня");
+  });
+
+  it("dims and strikes busy days", async () => {
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+
+    const chips = await screen.findAllByRole("button", { name: /— Слотов нет$/ });
+    expect(chips.length).toBe(5); // среда с вычтенными Встречами + два выходных на две недели
+    for (const busy of chips) {
+      expect(busy.className).toContain("bg-muted"); // приглушен
+      expect(busy.querySelector(".line-through")).toBeTruthy(); // зачёркнут
+    }
+  });
+
+  it("shows free slots of the selected day with the calendar timezone label", async () => {
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+
+    // Первым авто-выбирается первый день с Слотами — сегодня
+    expect(await screen.findByRole("button", { name: "09:00" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "10:00" })).toBeTruthy();
+    expect(screen.getByText(/Пояс календаря: Europe\/Moscow \(UTC\+3\)/)).toBeTruthy();
+    // Карточка выбранного типа: длительность и пометка пояса
+    expect(screen.getByText("Длительность: 60 мин")).toBeTruthy();
+    expect(screen.getByText("Время — Europe/Moscow (UTC+3)")).toBeTruthy();
+  });
+
+  it("honestly shows an empty slot list when a busy day is clicked", async () => {
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+    await screen.findByRole("button", { name: "09:00" });
+
+    fireEvent.click(chip(busyDate));
+
+    expect(
+      await screen.findByText("В этот день свободных Слотов нет — выберите другой день."),
+    ).toBeTruthy();
+    // Слоты предыдущего дня ушли — список честно пуст
+    expect(screen.queryByRole("button", { name: "09:00" })).toBeNull();
+  });
+});
+
+describe("BookPage — подтверждение Записи", () => {
+  const type = types[1]; // «Разбор кода», 60 мин
+  const createdMeeting: MeetingDto = {
+    id: "0198f6a1-7a2b-7000-8000-0000000000ff",
+    meetingType: { id: type.id, name: "Разбор кода" },
+    date: window[0],
+    startTime: "09:00",
+    endTime: "10:00",
+    guest: { name: "Аня", email: "anya@example.com" },
+  };
+
+  /** Открывает экран с выбранной формой: тип → день с Слотами → Слот. */
+  async function openGuestForm() {
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "09:00" }));
+    await screen.findByText("Подтвердите Запись");
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: FIXED_NOW, shouldAdvanceTime: true });
+    mockedTypes.mockResolvedValue(types);
+    mockedAvailability.mockResolvedValue(seededAvailability);
+    mockedSlots.mockImplementation((_typeId, date) => {
+      return Promise.resolve({ date, timezone: "Europe/Moscow", starts: startsFor(date) });
+    });
+    mockedCreate.mockResolvedValue(createdMeeting);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("validates guest fields inline before sending anything", async () => {
+    await openGuestForm();
+
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+
+    expect(await screen.findByText("Введите имя")).toBeTruthy();
+    expect(screen.getByText("Введите почту")).toBeTruthy();
+    expect(mockedCreate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the submit disabled while in flight so a double click sends once", async () => {
+    let resolveMeeting!: (meeting: MeetingDto) => void;
+    mockedCreate.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveMeeting = resolve;
+        }),
+    );
+    await openGuestForm();
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+
+    const submit = screen.getByRole("button", { name: /Подтвердить Запись/ });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+
+    expect(mockedCreate).toHaveBeenCalledTimes(1);
+    expect(mockedCreate).toHaveBeenCalledWith({
+      meetingTypeId: type.id,
+      date: window[0],
+      startTime: "09:00",
+      // Комментарий не введён — поле не отправляется вовсе (ADR-0003)
+      guest: { name: "Аня", email: "anya@example.com" },
+    });
+    const disabledSubmit = await screen.findByRole("button", { name: /Подтверждаем…/ });
+    expect(disabledSubmit.hasAttribute("disabled")).toBe(true);
+
+    resolveMeeting(createdMeeting);
+    expect(await screen.findByText("Запись подтверждена")).toBeTruthy();
+  });
+
+  it("shows the confirmation with type, date, time and calendar timezone", async () => {
+    await openGuestForm();
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+
+    expect(await screen.findByText("Запись подтверждена")).toBeTruthy();
+    expect(screen.getByText("Разбор кода")).toBeTruthy();
+    expect(screen.getByText("понедельник, 7 декабря")).toBeTruthy();
+    expect(screen.getByText(/09:00–10:00 · Europe\/Moscow \(UTC\+3\)/)).toBeTruthy();
+    expect(screen.getByText("Аня")).toBeTruthy();
+    expect(screen.getByText("anya@example.com")).toBeTruthy();
+  });
+
+  it("on 409 keeps the input, refetches the day and returns focus to slots", async () => {
+    mockedCreate.mockRejectedValueOnce(
+      new ApiError(409, "slot_conflict", "Выбранное время уже занято"),
+    );
+    await openGuestForm();
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+    const slotsBefore = mockedSlots.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+
+    expect(await screen.findByText("Это время только что заняли — выберите другое.")).toBeTruthy();
+    // Ввод сохранён: Слот сброшен, но Данные гостя остались
+    expect(screen.queryByRole("button", { name: /Подтвердить Запись/ })).toBeNull();
+    // Список Слотов дня обновлён
+    expect(mockedSlots.mock.calls.length).toBeGreaterThan(slotsBefore);
+    // Фокус возвращён к зоне выбора Слота
+    const slotZone = screen.getByText("Выберите время").closest('[tabindex="-1"]');
+    expect(slotZone).not.toBeNull();
+    expect(document.activeElement).toBe(slotZone);
+
+    // Гость выбирает другой Слот — форма возвращается с сохранённым вводом
+    fireEvent.click(await screen.findByRole("button", { name: "10:00" }));
+    expect((screen.getByLabelText("Имя") as HTMLInputElement).value).toBe("Аня");
+    expect((screen.getByLabelText("Почта") as HTMLInputElement).value).toBe("anya@example.com");
+  });
+
+  it("on 422 shows the past-slot message near the slot area", async () => {
+    mockedCreate.mockRejectedValueOnce(
+      new ApiError(422, "slot_in_past", "Выбранное время уже прошло"),
+    );
+    await openGuestForm();
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+
+    expect(await screen.findByText("Это время уже прошло — выберите другое.")).toBeTruthy();
+  });
+
+  it("shows server field errors inline at the fields", async () => {
+    mockedCreate.mockRejectedValueOnce(
+      new ApiError(400, "validation_failed", "Данные Записи заполнены с ошибками", [
+        { field: "guest.name", code: "empty", message: "Введите имя" },
+        { field: "guest.email", code: "invalid", message: "Похоже, в почте опечатка" },
+      ]),
+    );
+    await openGuestForm();
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "   " } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "nope" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+
+    expect(await screen.findByText("Введите имя")).toBeTruthy();
+    expect(screen.getByText("Похоже, в почте опечатка")).toBeTruthy();
+  });
+});

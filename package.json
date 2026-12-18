@@ -1,0 +1,29 @@
+{
+  "name": "call-calendar-monorepo",
+  "devDependencies": {
+    "@commitlint/cli": "^19.8.1",
+    "@commitlint/config-conventional": "^19.8.1",
+    "syncpack": "^13.0.4",
+    "yaml": "^2.9.1"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@10.24.0",
+  "private": true,
+  "scripts": {
+    "api:drift": "node scripts/api-drift.mjs",
+    "api:generate": "pnpm --filter @call-calendar/api-spec compile",
+    "api:lint": "pnpm --filter @call-calendar/api-spec compile",
+    "api:vacuum": "vacuum lint api/generated/openapi.yaml -d",
+    "docker:lint": "node scripts/hadolint.mjs",
+    "docs:typos": "typos",
+    "frontend:check": "pnpm --filter @call-calendar/api-client build && pnpm run frontend:lint && pnpm run frontend:format:check && pnpm run frontend:typecheck && pnpm run frontend:test",
+    "frontend:format:check": "pnpm --filter @call-calendar/web format:check",
+    "frontend:lint": "pnpm --filter @call-calendar/web lint",
+    "frontend:test": "pnpm --filter @call-calendar/web test",
+    "frontend:typecheck": "pnpm --filter @call-calendar/web typecheck",
+    "syncpack:lint": "syncpack list-mismatches",
+    "workflows:lint": "jactionlint"
+  }
+}

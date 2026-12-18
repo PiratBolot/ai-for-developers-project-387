@@ -1,0 +1,39 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+
+# Env
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node
+node_modules/
+dist/
+packages/api-client/dist/
+*.tsbuildinfo
+
+# Java / Maven
+backend/target/
+*.class
+*.jar
+!backend/.mvn/wrapper/maven-wrapper.jar
+
+# TypeSpec / generated (openapi и api-client коммитим — не игнорируем packages/api-client)
+
+# Logs
+*.log
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Schemathesis (api:contract): кэш примеров и crash-файлы
+.schemathesis/
+.hypothesis/

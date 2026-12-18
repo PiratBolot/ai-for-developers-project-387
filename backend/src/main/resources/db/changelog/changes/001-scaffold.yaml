@@ -1,0 +1,7 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-scaffold-marker
+      author: ru.piratbolot.ai
+      changes:
+        - tagDatabase:
+            tag: scaffold

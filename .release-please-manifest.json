@@ -1,0 +1,5 @@
+{
+  "backend": "0.0.1-SNAPSHOT",
+  "packages/api-client": "1.0.0",
+  "frontend": "0.0.0"
+}

@@ -1,0 +1,15 @@
+# Контекст сборки корневого Dockerfile: в образ копируется не всё из репозитория.
+# Секреты (.env) и тяжёлые локальные артефакты в образ не попадают.
+.git
+.idea
+.github
+.hypothesis
+.schemathesis
+docs
+node_modules
+**/node_modules
+**/dist
+backend/target
+e2e/test-results
+e2e/playwright-report
+.env

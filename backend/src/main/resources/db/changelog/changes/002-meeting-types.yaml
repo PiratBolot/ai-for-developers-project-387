@@ -1,0 +1,34 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-create-meeting-type
+      author: ru.piratbolot.ai
+      changes:
+        - createTable:
+            tableName: meeting_type
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: name
+                  type: varchar(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: description
+                  type: varchar(500)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: duration_minutes
+                  type: integer
+                  constraints:
+                    nullable: false
+        - sql:
+            sql: >-
+              ALTER TABLE meeting_type
+                ADD CONSTRAINT meeting_type_duration_range
+                CHECK (duration_minutes BETWEEN 5 AND 1440);

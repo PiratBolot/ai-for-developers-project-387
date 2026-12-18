@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: calendar
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/calendar}
+    username: ${SPRING_DATASOURCE_USERNAME:calendar}
+    password: ${SPRING_DATASOURCE_PASSWORD:calendar}
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+
+server:
+  servlet:
+    context-path: /api/calendar
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

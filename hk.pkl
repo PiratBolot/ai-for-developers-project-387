@@ -1,0 +1,26 @@
+/// Git hooks: mise-задачи (те же проверки, что в проекте).
+amends "hk:/Config.pkl"
+
+hooks {
+  ["pre-commit"] {
+    steps {
+      ["mise-pre-commit"] {
+        check = "mise run pre-commit"
+      }
+    }
+  }
+  ["commit-msg"] {
+    steps {
+      ["commitlint"] {
+        check = "mise run commitlint -- {{commit_msg_file}}"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ["mise-check"] {
+        check = "mise run check"
+      }
+    }
+  }
+}

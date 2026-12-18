@@ -1,0 +1,71 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-create-meeting
+      author: ru.piratbolot.ai
+      changes:
+        - createTable:
+            tableName: meeting
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: meeting_type_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: date
+                  type: date
+                  constraints:
+                    nullable: false
+              - column:
+                  name: start_time
+                  type: varchar(5)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: end_time
+                  type: varchar(5)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: starts_at
+                  type: timestamptz
+                  constraints:
+                    nullable: false
+              - column:
+                  name: ends_at
+                  type: timestamptz
+                  constraints:
+                    nullable: false
+              - column:
+                  name: guest_name
+                  type: varchar(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: guest_email
+                  type: varchar(254)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: guest_comment
+                  type: varchar(500)
+        - sql:
+            sql: >-
+              ALTER TABLE meeting
+                ADD CONSTRAINT meeting_type_fk
+                  FOREIGN KEY (meeting_type_id) REFERENCES meeting_type (id),
+                ADD CONSTRAINT meeting_start_time_check
+                  CHECK (start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+                ADD CONSTRAINT meeting_end_time_check
+                  CHECK (end_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$|^24:00$');
+        - sql:
+            sql: >-
+              ALTER TABLE meeting
+                ADD CONSTRAINT meeting_no_overlap
+                EXCLUDE USING gist (tstzrange(starts_at, ends_at) WITH &&);

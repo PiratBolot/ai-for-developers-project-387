@@ -1,0 +1,8 @@
+[files]
+extend-exclude = [
+  "packages/api-client",
+  "api/generated",
+  "pnpm-lock.yaml",
+  "backend/target",
+  "**/*.svg",
+]
