@@ -103,6 +103,25 @@ jobs:
           tar --extract --gzip --file "$archive" --directory "$dir"
           echo "$dir" >> "$GITHUB_PATH"
 
+      - name: Install Matt Pocock skills
+        if: ${{ steps.origin.outputs.same_repo == 'true' }}
+        timeout-minutes: 2
+        env:
+          MATT_POCOCK_SKILLS_REV: 6634aff3416b6cd9cc6ac825ab68349096ff35eb
+          MATT_POCOCK_SKILLS_SHA256: c7f75b777584cecac14e3e3c911b11e554126dacf473ee90fe8d6e415bf30662
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/mattpocock-skills.tar.gz"
+          dir=".opencode/skills/mattpocock"
+          curl --fail --silent --show-error --location \
+            --output "$archive" \
+            "https://codeload.github.com/mattpocock/skills/tar.gz/$MATT_POCOCK_SKILLS_REV"
+          printf '%s  %s\n' "$MATT_POCOCK_SKILLS_SHA256" "$archive" | sha256sum --check -
+          mkdir -p "$dir"
+          tar --extract --gzip --file "$archive" --directory "$dir" \
+            --strip-components=2 "skills-$MATT_POCOCK_SKILLS_REV/skills/"
+          printf '/%s/\n' "$dir" >> .git/info/exclude
+
       # CI-конфиг отключает Render MCP (в Actions нет RENDER_API_KEY) и
       # запрещает файловым инструментам выход за пределы репозитория.
       # Сгенерированный файл исключаем из git, чтобы агент не закоммитил его.
@@ -143,6 +162,8 @@ jobs:
             printf 'You are the coding agent of the repository %s, started by GitHub Actions.\n' "$GITHUB_REPOSITORY"
             printf 'A trusted human commented on issue or pull request #%s. The comment is your task.\n' "$NUMBER"
             printf 'Read AGENTS.md first. Read the discussion with gh issue view %s --comments.\n' "$NUMBER"
+            printf 'If the task requests a skill by name or as @skill-id, load it with the OpenCode skill tool before following its instructions.\n'
+            printf 'If the tool cannot find a requested Matt Pocock skill, read its SKILL.md under .opencode/skills/mattpocock/ in the directory matching the skill ID.\n'
             if [ "$EVENT_NAME" = "pull_request_review_comment" ]; then
               printf 'This is a review comment on %s line %s. Diff hunk:\n' "$COMMENT_PATH" "$COMMENT_LINE"
               printf '%s\n' "$DIFF_HUNK"
