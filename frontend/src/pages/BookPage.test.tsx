@@ -424,6 +424,28 @@ describe("BookPage — Пояс гостя", () => {
     expect(await screen.findByRole("button", { name: "18:00 вчера" })).toBeTruthy();
   });
 
+  it("labels the zone with the offset in force at the shown slots, not at the current moment", async () => {
+    mockedBrowserZone.mockReturnValue("America/New_York");
+    // «Сейчас» — декабрь (UTC−5), но показанные слоты летние (UTC−4)
+    mockedSlots.mockImplementation((_typeId, date) =>
+      Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: ["09:00"],
+        startsAt: [new Date("2027-07-07T06:00:00Z")],
+      }),
+    );
+
+    await openSlots();
+
+    expect(await screen.findByRole("button", { name: "02:00" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Время показано в вашем поясе: America/New_York (UTC-4). Пояс календаря: Europe/Moscow (UTC+3).",
+      ),
+    ).toBeTruthy();
+  });
+
   it("shows no extra hint or day marks when the browser zone equals the calendar zone", async () => {
     mockedBrowserZone.mockReturnValue("Europe/Moscow");
     mockWeekdaySlots(["22:00", "23:00"]);

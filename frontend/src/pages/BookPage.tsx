@@ -218,7 +218,10 @@ export function BookPage() {
   const defaultZone = calendarZone === null ? null : defaultGuestZone(browserZone, calendarZone);
   const guestZone = chosenZone ?? defaultZone;
   const browserZoneUsed = browserZone !== undefined && isSupportedTimeZone(browserZone);
-  const guestTzLabel = guestZone === null ? null : timeZoneLabel(guestZone);
+  // Смещение в метках — на момент показанных Слотов: окно в 14 дней может пересечь переход на летнее время
+  const labelMoment =
+    selectedDate === null ? undefined : slotsByDate[selectedDate]?.[0]?.startsAt.getTime();
+  const guestTzLabel = guestZone === null ? null : timeZoneLabel(guestZone, labelMoment);
   const windowDays: DayStripDay[] =
     calendarZone === null
       ? []
@@ -303,8 +306,8 @@ export function BookPage() {
                 <h2 className="font-heading text-lg font-medium">Выберите время</h2>
                 <p className="text-sm text-muted-foreground">
                   {guestZone === calendarZone
-                    ? `Пояс календаря: ${timeZoneLabel(calendarZone)} — время показано в Поясе календаря.`
-                    : `Время показано в вашем поясе: ${timeZoneLabel(guestZone)}. Пояс календаря: ${timeZoneLabel(calendarZone)}.`}
+                    ? `Пояс календаря: ${timeZoneLabel(calendarZone, labelMoment)} — время показано в Поясе календаря.`
+                    : `Время показано в вашем поясе: ${guestTzLabel}. Пояс календаря: ${timeZoneLabel(calendarZone, labelMoment)}.`}
                 </p>
                 <TimeZonePicker
                   guestZone={guestZone}
