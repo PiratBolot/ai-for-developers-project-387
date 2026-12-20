@@ -8,6 +8,7 @@ import {
   jsonArrayMeetingToApplicationTransform,
   jsonArrayMeetingTypeToApplicationTransform,
   jsonArrayStringToApplicationTransform,
+  jsonArrayUtcDateTimeToApplicationTransform,
   jsonAvailabilityToApplicationTransform,
   jsonAvailabilityToTransportTransform,
   jsonCreateMeetingRequestToTransportTransform,
@@ -120,7 +121,7 @@ export async function listSlots(
   }
   if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
     return {
-      date: response.body.date,timezone: response.body.timezone,starts: jsonArrayStringToApplicationTransform(response.body.starts)
+      date: response.body.date,timezone: response.body.timezone,starts: jsonArrayStringToApplicationTransform(response.body.starts),startsAt: jsonArrayUtcDateTimeToApplicationTransform(response.body.startsAt)
     }!;
   }
   if (+response.status === 400 && response.headers["content-type"]?.includes("application/json")) {

@@ -439,6 +439,7 @@ components:
         - date
         - timezone
         - starts
+        - startsAt
       properties:
         date:
           type: string
@@ -452,6 +453,15 @@ components:
           items:
             type: string
           description: Свободные старты «HH:MM» по возрастанию; вне Окна записи — пустой (ADR-0004)
+        startsAt:
+          type: array
+          items:
+            type: string
+            format: date-time
+          description: |-
+            Моменты времени тех же стартов в UTC (ISO-8601), в том же порядке, что и
+            `starts`: i-й элемент — момент i-го старта «HH:MM» даты в Поясе календаря
+            с учётом перехода на летнее время; вне Окна записи — пустой
       description: 'Выдача Слотов: дата, Пояс календаря и свободные старты (ADR-0005).'
     Uuid:
       type: string
