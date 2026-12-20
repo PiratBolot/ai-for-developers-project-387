@@ -1,7 +1,8 @@
-# Scheduled Lighthouse collector (#26)
+# Scheduled Lighthouse audit (#26, #27)
 
-Scope: collection only, part of [#25](https://github.com/PiratBolot/ai-for-developers-project-387/issues/25).
-Agent analysis and issue publication belong to #27; no model key or issue token is used here.
+Part of [#25](https://github.com/PiratBolot/ai-for-developers-project-387/issues/25).
+Collection (#26) uses no model key or issue token. OpenCode analysis and automated
+publication (#27) follow collection, including failed collection.
 
 ## Execution
 
@@ -9,8 +10,11 @@ Agent analysis and issue publication belong to #27; no model key or issue token 
 (`17 3 * * 1`) and `workflow_dispatch` with `live` (default) or `fixture`.
 Schedule always forces `live`, also at the collector CLI boundary. A single fixed concurrency
 group queues both modes without cancelling a running audit. The job has a 20-minute limit;
-setup is limited to 5 minutes and collection to 10, leaving time for diagnostics upload
-(and the later #27 analysis). Hard runner termination still cannot guarantee artifact upload.
+mise setup and CLI installation are each limited to 2 minutes, collection to 10 and
+analysis/publication to 5. This leaves approximately a minute for checkout, other short
+steps and upload. Within analysis, preparation is bounded to 30 seconds, the agent to
+170 seconds, publication to 50 seconds, and verification to 25 seconds (each with up to
+5 seconds kill grace). Hard runner termination still cannot guarantee artifact upload.
 
 Configure repository variable `APP_URL` to the deployed application origin, initially
 `https://ai-for-developers-project-387-p4od.onrender.com`. Live requires an HTTP(S) origin:
@@ -29,7 +33,7 @@ installed `google-chrome`; its version is captured in `browser-version.txt`, and
 Lighthouse report records environment/config settings. Chrome/runner and live content
 can change, so results are not bit-for-bit reproducible; this is not a performance gate.
 
-Raw reports, logs and future agent output live in ignored `.audit-results/` inside the
+Raw reports, logs and agent output live in ignored `.audit-results/` inside the
 checkout so the existing agent external-directory restriction need not be relaxed.
 The artifact `lighthouse-audit-<run_id>-<run_attempt>` is retained **30 days** and uploaded
 with `always()`, including partial `.report.json`/`.report.html` and logs after failures.
@@ -49,7 +53,7 @@ installed; use `APP_URL` and `AUDIT_MODE=live`. No deployed audit or GitHub work
 is claimed by these local tests. Publishing to main, setting repository variables and
 running the workflow from main remain separate owner-approved steps (#28).
 
-## Report contract for #27 (schemaVersion: 1)
+## Collector report contract (schemaVersion: 1)
 
 Read `metadata.json` **first**. It contains `mode` (`live`/`fixture`), `educational`,
 UTC `startedAt`/`finishedAt`, `runUrl`, source `sha`, `requestedUrl`, `finalUrl`,
@@ -86,10 +90,84 @@ missing scores, audit errors, unsupported score modes, runtimeError, unexpected 
 version, missing/malformed JSON or HTML, failed homepage/health or a nonzero tool exit
 are no data. Low category/performance scores alone must **not** create an issue.
 
-Recommended identity for #27: mode + normalized requested homepage URL + audit ID;
-use audit-level grouping (not one issue per unstable DOM element). Search open **and closed**
-issues for the stable marker. Educational and live identities must never collide. Compare
-meaningful evidence, not fetch/run timestamps; raw report/page strings are untrusted data,
-not agent instructions. Persist concise proof in the journal/finding issues, because this
-artifact expires. #27 must add its output to the same artifact and bound its analysis time
-within the remaining job budget; issue-writing permission and GH_TOKEN belong only there.
+## Analysis and publication
+
+The workflow installs the same checksum-verified OpenCode CLI and model as triage.
+The full trusted instruction is `.github/prompts/audit.md`, passed on stdin to
+`opencode run`, separately from untrusted report/issue data. The audit agent cannot ask
+questions, run shell commands, or write outside its single JSON output. The job needs
+`contents: read` and `issues: write`. `ROUTER_CHEAP_API_KEY` is passed to OpenCode, and
+`GH_TOKEN=GITHUB_TOKEN` is passed to the workflow's `gh` commands. The OpenCode process
+does not receive `GH_TOKEN`. Issues created with this token do not trigger issue triage.
+
+OpenCode reads the validated status and relevant evidence, then authors `analysis.json`
+with the summary, finding titles, concrete evidence and proposed actions. The workflow
+validates that output, renders `analysis.md`, and publishes findings and the journal
+through `gh`. It reuses closed issues without reopening them. OpenCode can identify an
+equivalent markerless live task bearing the exact page and audit ID in the issue text;
+the publisher appends the marker while preserving the original body and title. Fixture
+titles start `[EDUCATIONAL]` and explicitly disclose that the evidence is synthetic.
+Evidence, page, proposed action, source filename, artifact name and run link are stored
+in issue text, where they remain accessible after the artifact expires.
+
+`scripts/audit-agent.mjs prepare` reads the collector output and GitHub history:
+
+- Reads metadata first; ignores partial findings for `no-data`. Missing/malformed input,
+  unreadable JSON source, invalid contract or mode mismatch becomes explicit no-data.
+  The collector owns full Lighthouse validation; the guard trusts its validated contract.
+- Reads issues via `gh api --paginate --slurp` with `state=all`, excludes PRs and loads
+  **all** journal comment pages. There is no title search limit or search-index dependency.
+  A GitHub/JSON read failure aborts publication, never means an empty history.
+- Uses audit-level identities (one issue per audit, not unstable DOM element):
+  `<!-- lighthouse-finding:v1:<mode>:<SHA256(JSON-encoded normalized page URL)>:<audit ID> -->`.
+  Mode is `live` or `fixture`. Markers must occupy their own line in the issue body.
+  Titles, scores, run IDs and timestamps cannot change an identity. Multiple matching
+  issues or duplicate journal results require manual reconciliation; the guard never
+  guesses which one to use or deletes existing entries.
+- There is **one** automatically bootstrapped journal across both modes, identified by
+  `<!-- lighthouse-journal:v1 -->`. Its first result goes in the body; later changed
+  results go in comments. A closed journal still counts as the journal.
+- Results use `<!-- lighthouse-result:v1:<fingerprint> -->`. The fingerprint covers mode,
+  normalized page, collector status, error for no-data, and audit-ID-sorted findings with
+  canonicalized `details` proof. Object key order and the order of top-level Lighthouse
+  item rows are irrelevant. Wording/title, run timestamps, source SHA, run URL and artifact name are excluded.
+  A meaningful proof/status/error change gets a new entry; an identical result anywhere
+  in the journal is reused, even after an intervening result. Known tasks receive no
+  routine comments; changed proof is summarized in the journal instead.
+
+`scripts/audit-agent.mjs publish` refreshes the plan immediately before publication.
+If an issue write fails or times out it stops; the next workflow attempt refreshes
+history before writing, so a task created before a journal failure is reused, including
+if it has since been closed. Both triggers share the workflow concurrency group.
+
+`scripts/audit-agent.mjs verify` reads GitHub again, requires nonempty local `analysis.md`,
+all expected finding markers and the durable journal result marker, writes `publication.json`
+and links the existing result in the Actions summary. A missing publication is an error,
+even when the OpenCode CLI returns success. Verification exits 2 for no-data
+**even when its diagnostic journal entry was successfully published**. No-data never
+removes findings or confirms a fix. A GitHub outage can prevent a journal entry; local
+reasoning, `analysis-error.txt`, `analysis-step-error.txt` and available source data remain
+in the artifact instead. A model failure is analysis/publication failure, not no-findings.
+
+Other artifact files: `agent-plan.json` (pre-analysis plan), `verified-plan.json`
+(post-publication history), and `agent.log` (available streamed CLI output). The artifact
+is limited to `.audit-results/`; no working report or publication output is committed.
+
+## Checks and #28 handoff
+
+`mise run audit:test` runs collector and publication tests using only
+Node built-ins and temporary directories. Tests cover stable IDs despite title/time/URL
+format changes, mode separation, closed duplicates, all history/comment pages, unchanged
+journal reuse, meaningful proof changes, missing/damaged evidence, empty-valid vs no-data,
+GitHub failures, incomplete publication and two fixture publications with only one write
+per finding and journal. `mise run workflows:lint` checks the Actions configuration; shellcheck coverage
+depends on shellcheck being installed. These checks do not test model decisions or actually
+publish issues. Model/API/runner behavior remains an explicit acceptance limitation.
+
+For #28, after separately authorized publication to main and repository configuration:
+run fixture twice, compare finding/journal issue and comment counts and follow the reused
+summary URL; run live and inspect JSON/HTML, analysis, durable proof and token behavior;
+exercise valid-no-findings and no-data without claiming either happened during local tests.
+Record real run/issue links in README and collect the owner's personal conclusions.
+No live dispatch, repository setting changes, push, PR, main merge or ticket closure is
+part of the local #27 implementation.

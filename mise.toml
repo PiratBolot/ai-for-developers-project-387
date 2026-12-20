@@ -108,7 +108,7 @@ description = "GitHub Actions workflows"
 run = "pnpm workflows:lint"
 
 [tasks."audit:test"]
-description = "Scheduled Lighthouse collector contract and failure scenarios"
+description = "Scheduled Lighthouse collector and issue publication"
 run = "pnpm audit:test"
 
 [tasks."docker:lint"]
