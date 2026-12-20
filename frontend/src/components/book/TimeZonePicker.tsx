@@ -14,6 +14,8 @@ const MAX_VISIBLE = 50;
 type TimeZonePickerProps = {
   guestZone: string;
   calendarZone: string;
+  /** Момент, на который считаются смещения в списке: тот же, что в подсказке о поясе. */
+  referenceMoment?: number;
   /** Показывается ли пояс по умолчанию — тогда «вернуться» не нужно. */
   isDefault: boolean;
   /** Подпись действия возврата: «Вернуться к поясу браузера». */
@@ -25,6 +27,7 @@ type TimeZonePickerProps = {
 export function TimeZonePicker({
   guestZone,
   calendarZone,
+  referenceMoment,
   isDefault,
   resetLabel,
   onSelect,
@@ -33,8 +36,8 @@ export function TimeZonePicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const options = useMemo(
-    () => (open ? timeZoneOptions([guestZone, calendarZone]) : []),
-    [open, guestZone, calendarZone],
+    () => (open ? timeZoneOptions([guestZone, calendarZone], referenceMoment) : []),
+    [open, guestZone, calendarZone, referenceMoment],
   );
   const matches = useMemo(() => filterTimeZoneOptions(options, query), [options, query]);
 

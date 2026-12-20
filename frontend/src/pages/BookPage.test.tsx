@@ -446,6 +446,39 @@ describe("BookPage — Пояс гостя", () => {
     ).toBeTruthy();
   });
 
+  it.each([
+    { side: "winter slots (UTC-5)", startsAt: "2026-12-08T06:00:00Z", offset: "UTC-5" },
+    { side: "summer slots (UTC-4)", startsAt: "2027-07-07T06:00:00Z", offset: "UTC-4" },
+  ])(
+    "shows the same offset in the zone list and in the hint for $side",
+    async ({ startsAt, offset }) => {
+      mockedBrowserZone.mockReturnValue("America/New_York");
+      // «Сейчас» — 7 декабря 2026; слоты по разные стороны перехода на летнее время
+      mockedSlots.mockImplementation((_typeId, date) =>
+        Promise.resolve({
+          date,
+          timezone: "Europe/Moscow",
+          starts: ["09:00"],
+          startsAt: [new Date(startsAt)],
+        }),
+      );
+      const label = `America/New_York (${offset})`;
+
+      await openSlots();
+      fireEvent.click(screen.getByRole("button", { name: "Сменить пояс" }));
+      fireEvent.change(screen.getByRole("searchbox", { name: "Поиск пояса" }), {
+        target: { value: "new york" },
+      });
+
+      expect(await screen.findByRole("button", { name: label })).toBeTruthy();
+      expect(
+        screen.getByText(
+          `Время показано в вашем поясе: ${label}. Пояс календаря: Europe/Moscow (UTC+3).`,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
   it("shows no extra hint or day marks when the browser zone equals the calendar zone", async () => {
     mockedBrowserZone.mockReturnValue("Europe/Moscow");
     mockWeekdaySlots(["22:00", "23:00"]);

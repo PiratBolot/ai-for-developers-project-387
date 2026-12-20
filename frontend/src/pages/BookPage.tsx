@@ -312,6 +312,7 @@ export function BookPage() {
                 <TimeZonePicker
                   guestZone={guestZone}
                   calendarZone={calendarZone}
+                  referenceMoment={labelMoment}
                   isDefault={chosenZone === null}
                   resetLabel={
                     browserZoneUsed ? "Вернуться к поясу браузера" : "Вернуться к поясу календаря"
