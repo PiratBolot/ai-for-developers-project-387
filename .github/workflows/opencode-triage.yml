@@ -29,7 +29,6 @@ jobs:
       GH_REPO: ${{ github.repository }}
       NUMBER: ${{ github.event.issue.number }}
       OPENCODE_MODEL: routercheap/gpt-6.1-sol
-      OPENCODE_VERSION: 2.6.4
     defaults:
       run:
         shell: bash
@@ -48,19 +47,7 @@ jobs:
       # и проверкой SHA-256, а не через npm в рантайме.
       - name: Install OpenCode CLI
         timeout-minutes: 2
-        env:
-          OPENCODE_SHA256: df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/opencode.tar.gz"
-          dir="$RUNNER_TOOL_CACHE/opencode/$OPENCODE_VERSION"
-          curl --fail --silent --show-error --location \
-            --output "$archive" \
-            "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz"
-          echo "${OPENCODE_SHA256}  ${archive}" | sha256sum --check -
-          mkdir -p "$dir"
-          tar --extract --gzip --file "$archive" --directory "$dir"
-          echo "$dir" >> "$GITHUB_PATH"
+        run: bash scripts/install-opencode.sh
 
       # CI-конфиг отключает Render MCP (в Actions нет RENDER_API_KEY) и
       # запрещает файловым инструментам выход за пределы репозитория.

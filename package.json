@@ -16,6 +16,7 @@
     "api:generate": "pnpm --filter @call-calendar/api-spec compile",
     "api:lint": "pnpm --filter @call-calendar/api-spec compile",
     "api:vacuum": "vacuum lint api/generated/openapi.yaml -d",
+    "audit:test": "node --test scripts/audit-collector.test.mjs scripts/audit-agent.test.mjs",
     "docker:lint": "node scripts/hadolint.mjs",
     "docs:typos": "typos",
     "frontend:check": "pnpm --filter @call-calendar/api-client build && pnpm run frontend:lint && pnpm run frontend:format:check && pnpm run frontend:typecheck && pnpm run frontend:test",

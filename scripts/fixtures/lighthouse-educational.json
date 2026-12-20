@@ -1,0 +1,16 @@
+{
+  "notice": "EDUCATIONAL synthetic Lighthouse-shaped input; NOT evidence about the deployed application.",
+  "lighthouseVersion": "13.0.1",
+  "requestedUrl": "https://educational.invalid/",
+  "finalDisplayedUrl": "https://educational.invalid/",
+  "fetchTime": "2026-12-20T00:00:00.000Z",
+  "audits": {
+    "document-title": { "id": "document-title", "title": "Document does not have a title element", "description": "Add a descriptive title element. EDUCATIONAL, not a real application defect.", "score": 0, "scoreDisplayMode": "binary" },
+    "html-has-lang": { "id": "html-has-lang", "title": "HTML has a lang attribute", "score": 1, "scoreDisplayMode": "binary" },
+    "meta-description": { "id": "meta-description", "title": "Document has a meta description", "score": 1, "scoreDisplayMode": "binary" },
+    "image-alt": { "id": "image-alt", "title": "Images have alternate text", "score": null, "scoreDisplayMode": "notApplicable" },
+    "button-name": { "id": "button-name", "title": "Buttons have accessible names", "score": 1, "scoreDisplayMode": "binary" },
+    "link-name": { "id": "link-name", "title": "Links have discernible names", "score": 1, "scoreDisplayMode": "binary" },
+    "color-contrast": { "id": "color-contrast", "title": "Background and foreground colors have sufficient contrast", "score": 1, "scoreDisplayMode": "binary" }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "servers": {
+      "audit_gh": {
+        "type": "local",
+        "command": ["node", "scripts/audit-mcp.mjs"],
+        "protocol": "legacy",
+        "codemode": false,
+        "timeout": { "execution": 90000 }
+      }
+    }
+  }
+}

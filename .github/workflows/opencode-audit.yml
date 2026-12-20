@@ -1,0 +1,127 @@
+name: scheduled-lighthouse-audit
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'live: deployed homepage; fixture: EDUCATIONAL input, not application evidence'
+        required: true
+        default: live
+        type: choice
+        options: [live, fixture]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-lighthouse-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      AUDIT_MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode || 'live' }}
+      APP_URL: ${{ vars.APP_URL }}
+      AUDIT_OUTPUT_DIR: .audit-results
+      GH_REPO: ${{ github.repository }}
+      OPENCODE_MODEL: routercheap/gpt-6.1-sol
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Leave diagnostics even if tool installation fails before collection starts.
+      - name: Initialize diagnostic artifact
+        run: |
+          mkdir -p .audit-results
+          printf 'Collection not started; inspect setup steps in this run.\n' > .audit-results/setup.txt
+          printf '%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> .audit-results/setup.txt
+          printf 'Revision: %s; mode: %s\n' "$GITHUB_SHA" "$AUDIT_MODE" >> .audit-results/setup.txt
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        timeout-minutes: 2
+        with:
+          install_args: node pnpm npm:lighthouse
+
+      - name: Record runner browser version
+        if: env.AUDIT_MODE == 'live'
+        run: google-chrome --version > .audit-results/browser-version.txt
+
+      - name: Collect read-only homepage audit
+        timeout-minutes: 10
+        run: node scripts/audit-collector.mjs
+
+      - name: Validate collector input, even after collection failure
+        id: prepare
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 1
+        run: timeout -k 5s 30s node scripts/audit-agent.mjs prepare
+
+      - name: Install and configure OpenCode CLI
+        if: ${{ success() && steps.prepare.outputs.status != 'no-data' }}
+        timeout-minutes: 2
+        run: |
+          bash scripts/install-opencode.sh
+          mkdir -p .opencode/agents
+          jq --slurp '.[0] * .[1]' .github/opencode.json .github/opencode-audit-mcp.json > .opencode/opencode.json
+          cp .github/agents/audit.md .opencode/agents/audit.md
+
+      - name: Analyze and publish validated evidence with OpenCode
+        id: analyze
+        if: ${{ success() && steps.prepare.outputs.status != 'no-data' }}
+        timeout-minutes: 3
+        env:
+          ROUTER_CHEAP_API_KEY: ${{ secrets.ROUTER_CHEAP_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          report_failure() {
+            local code=$?
+            if (( code != 0 )); then
+              printf 'OpenCode analysis failed (exit %s); inspect available diagnostics.\n' "$code" >> .audit-results/analysis-step-error.txt
+              printf '\nOpenCode analysis failed (exit %s). See audit artifact diagnostics.\n' "$code" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          trap report_failure EXIT
+          : "${ROUTER_CHEAP_API_KEY:?Missing ROUTER_CHEAP_API_KEY}"
+          test "$(opencode --version)" = "opencode v${OPENCODE_VERSION}"
+          timeout -k 5s 170s opencode run --standalone --auto --archived --log-level none \
+            --agent audit --model "$OPENCODE_MODEL" \
+            < .github/prompts/audit.md 2>&1 | node scripts/audit-mcp.mjs redact-log > .audit-results/agent.log
+
+      - name: Publish deterministic no-data diagnostic
+        id: no-data
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.prepare.outputs.status == 'no-data' }}
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout -k 5s 50s node scripts/audit-agent.mjs no-data
+
+      - name: Verify durable publication
+        if: ${{ !cancelled() && (steps.no-data.outcome == 'success' || steps.analyze.outcome == 'success') }}
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Exit 2 is verified no-data: diagnostic publication does not make the audit successful.
+        run: timeout -k 5s 25s node scripts/audit-agent.mjs verify
+
+      - name: Upload available reports and diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lighthouse-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .audit-results/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
