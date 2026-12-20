@@ -28,7 +28,7 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
       NUMBER: ${{ github.event.issue.number }}
-      OPENCODE_MODEL: opencode/claude-sonnet-5-5
+      OPENCODE_MODEL: routercheap/gpt-6.1-sol
       OPENCODE_VERSION: 2.6.4
     defaults:
       run:
@@ -75,7 +75,7 @@ jobs:
       - name: Triage with OpenCode
         timeout-minutes: 7
         env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          ROUTER_CHEAP_API_KEY: ${{ secrets.ROUTER_CHEAP_API_KEY }}
           # Комментарий идёт через GITHUB_TOKEN: событие от него не запускает
           # workflow, поэтому ответ агента не вызывает триаж снова.
           GH_TOKEN: ${{ github.token }}
@@ -83,6 +83,7 @@ jobs:
           OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}'
         run: |
           set -euo pipefail
+          test -n "$ROUTER_CHEAP_API_KEY"
           test "$(opencode --version)" = "opencode v${OPENCODE_VERSION}"
           {
             printf 'You are triaging a newly opened GitHub issue in %s, started by GitHub Actions.\n' "$GITHUB_REPOSITORY"

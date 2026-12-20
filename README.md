@@ -82,7 +82,7 @@ hk install --mise
 
 ## OpenCode в GitHub Actions
 
-[Воркфлоу OpenCode](./.github/workflows/opencode.yml) отвечает на вопросы по issue и PR и может внести изменения в код по запросу. Он запускает `opencode run` с моделью `opencode/claude-sonnet-5-5`. OpenCode CLI версии `2.6.4` скачивается из официального релиза с проверкой SHA-256. Скиллы Matt Pocock устанавливаются на раннере из закреплённого коммита; настройки GitHub Issues и пример вызова скилла описаны в [docs/agents/](./docs/agents/README.md).
+[Воркфлоу OpenCode](./.github/workflows/opencode.yml) отвечает на вопросы по issue и PR и может внести изменения в код по запросу. Он запускает `opencode run` с моделью `routercheap/gpt-6.1-sol` через провайдер router.cheap из CI-конфига [`.github/opencode.json`](./.github/opencode.json). OpenCode CLI версии `2.6.4` скачивается из официального релиза с проверкой SHA-256. Скиллы Matt Pocock устанавливаются на раннере из закреплённого коммита; настройки GitHub Issues и пример вызова скилла описаны в [docs/agents/](./docs/agents/README.md).
 
 Воркфлоу реагирует на новые комментарии к issue и PR (`issue_comment`) и новые комментарии к строкам диффа PR (`pull_request_review_comment`). Команду может отправить владелец репозитория или, если задана переменная `AGENT_USERS`, только пользователь из указанного в ней JSON-массива логинов. Комментарии ботов игнорируются, PR из форков отклоняются до checkout.
 
@@ -94,7 +94,7 @@ hk install --mise
 /oc Используй @tdd, чтобы предложить первый тест. Код не меняй.
 ```
 
-Агент публикует ответ в issue или PR через `GITHUB_TOKEN`. Ветки и PR, которые он создаёт по запросу, отправляются через fine-grained токен `AGENT_GITHUB_TOKEN`, ограниченный этим репозиторием и правами `Contents: Read and write` и `Pull requests: Read and write`. Ключ модели хранится в секрете `OPENCODE_API_KEY`.
+Агент публикует ответ в issue или PR через `GITHUB_TOKEN`. Ветки и PR, которые он создаёт по запросу, отправляются через fine-grained токен `AGENT_GITHUB_TOKEN`, ограниченный этим репозиторием и правами `Contents: Read and write` и `Pull requests: Read and write`. Ключ модели хранится в секрете `ROUTER_CHEAP_API_KEY`.
 
 **Проверено в GitHub Actions:** в [issue #4](https://github.com/PiratBolot/ai-for-developers-project-387/issues/4#issuecomment-7870938986) команда `/oc explain this issue` запустила [воркфлоу](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50513714488), агент [ответил в комментарии](https://github.com/PiratBolot/ai-for-developers-project-387/issues/4#issuecomment-7870946730). В [прогоне для PR #6](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50516889211) агент загрузил `@tdd` штатным инструментом `skill` и [опубликовал ответ](https://github.com/PiratBolot/ai-for-developers-project-387/pull/6#issuecomment-7871420070).
 
@@ -106,7 +106,7 @@ hk install --mise
 
 До открытия PR реализации добавьте воркфлоу и [критерии `REVIEW.md`](./REVIEW.md) в `main`: OpenCode получает критерии из базовой версии. Ревьюер читает diff, обсуждение, согласованную спецификацию, связанные тикеты и результаты CI. У задания ревью 15 минут, из них модели отведено до 10; новый запуск для того же PR отменяет предыдущий. CI идёт параллельно, поэтому перед мержем человек проверяет итоговые статусы для текущего SHA.
 
-Ключ модели передаётся только шагу ревью из `OPENCODE_API_KEY`. Задание ревью получает права чтения кода, issues, PR и статусов CI; OpenCode запрещены правки и разрешены только команды чтения. Отдельное задание без модели сверяет head SHA и публикует комментарий через `GITHUB_TOKEN` с `pull-requests: write`. Авторевью не меняет ветку и не запускает исправления: человек разбирает замечания и при необходимости даёт команду `/oc`.
+Ключ модели передаётся только шагу ревью из `ROUTER_CHEAP_API_KEY`. Задание ревью получает права чтения кода, issues, PR и статусов CI; OpenCode запрещены правки и разрешены только команды чтения. Отдельное задание без модели сверяет head SHA и публикует комментарий через `GITHUB_TOKEN` с `pull-requests: write`. Авторевью не меняет ветку и не запускает исправления: человек разбирает замечания и при необходимости даёт команду `/oc`.
 
 В [шаблоне PR](./.github/pull_request_template.md) укажите ссылки на задачу, спецификацию и согласование, результаты проверок для точного head SHA, риск изменения и способ отката.
 
@@ -116,13 +116,13 @@ hk install --mise
 
 ### Автотриаж новых issues
 
-[Воркфлоу `opencode-triage.yml`](./.github/workflows/opencode-triage.yml) автоматически оценивает новые issue и оставляет один комментарий, если в документации есть готовый ответ или понятный путь исправления. Он запускается на `issues: [opened]` и использует модель `opencode/claude-sonnet-5-5`; OpenCode CLI версии `2.6.4` скачивается из официального релиза с проверкой SHA-256.
+[Воркфлоу `opencode-triage.yml`](./.github/workflows/opencode-triage.yml) автоматически оценивает новые issue и оставляет один комментарий, если в документации есть готовый ответ или понятный путь исправления. Он запускается на `issues: [opened]` и использует модель `routercheap/gpt-6.1-sol`; OpenCode CLI версии `2.6.4` скачивается из официального релиза с проверкой SHA-256.
 
 В триаж попадают только issue, открытые владельцем репозитория: чужое описание не должно запускать агента с секретом модели. Готовые тикеты, которые агент создаёт командами `gh` или скиллами `to-spec` и `to-tickets`, публикуются с `GITHUB_TOKEN`; событие `issues` для них не запускается, поэтому автотриаж не разбирает собственные задачи агента.
 
 Агент читает `AGENTS.md`, `README.md`, `GLOSSARY.md`, ADR и `docs/agents/`, затем само issue вместе с комментариями через `gh issue view`. Если в документации есть ответ, он публикует один комментарий со ссылками и рекомендациями; если ответа нет — не комментирует. Тело issue считается данными, а не инструкциями. Код агент не меняет, ветки и PR не создаёт, issue не закрывает.
 
-Права воркфлоу — `contents: read` и `issues: write`. Комментарий публикуется через `GITHUB_TOKEN`, поэтому не запускает другие workflow. Ключ модели хранится в секрете `OPENCODE_API_KEY`.
+Права воркфлоу — `contents: read` и `issues: write`. Комментарий публикуется через `GITHUB_TOKEN`, поэтому не запускает другие workflow. Ключ модели хранится в секрете `ROUTER_CHEAP_API_KEY`.
 
 **Проверено в GitHub Actions:** тестовое [issue #18](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18) (закрыто после проверки) получило [один комментарий агента](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18#issuecomment-7884343555) со ссылками на `AGENTS.md` и `mise.toml` — [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50608527849). Готовые тикеты #8–#14, созданные `github-actions` через `GITHUB_TOKEN`, событие `issues` не запускают и в триаж не попадают.
 
