@@ -210,7 +210,7 @@ export function decodeBase64(value: string): Uint8Array | undefined {
     return input_ as any;
   }
     return {
-    date: input_.date,timezone: input_.timezone,starts: jsonArrayStringToTransportTransform(input_.starts)
+    date: input_.date,timezone: input_.timezone,starts: jsonArrayStringToTransportTransform(input_.starts),startsAt: jsonArrayUtcDateTimeToTransportTransform(input_.startsAt)
   }!;
 }export function jsonSlotsResponseToApplicationTransform(
   input_?: any,
@@ -219,7 +219,7 @@ export function decodeBase64(value: string): Uint8Array | undefined {
     return input_ as any;
   }
     return {
-    date: input_.date,timezone: input_.timezone,starts: jsonArrayStringToApplicationTransform(input_.starts)
+    date: input_.date,timezone: input_.timezone,starts: jsonArrayStringToApplicationTransform(input_.starts),startsAt: jsonArrayUtcDateTimeToApplicationTransform(input_.startsAt)
   }!;
 }export function jsonArrayStringToTransportTransform(
   items_?: Array<string> | null,
@@ -245,6 +245,34 @@ export function decodeBase64(value: string): Uint8Array | undefined {
 
   for (const item of items_ ?? []) {
     const transformedItem = item as any;
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonArrayUtcDateTimeToTransportTransform(
+  items_?: Array<Date> | null,
+): any {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = dateRfc3339Serializer(item as any);
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonArrayUtcDateTimeToApplicationTransform(
+  items_?: any,
+): Array<Date> {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = dateDeserializer(item as any)!;
     _transformedArray.push(transformedItem);
   }
 

@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BookPage } from "./BookPage";
 import { ApiError, type MeetingDto, type MeetingTypeDto } from "@/lib/api";
-import { bookingWindow, dayChipParts } from "@/lib/time";
+import { bookingWindow, dayChipParts, readBrowserTimeZone } from "@/lib/time";
+
+// Пояс браузера задаёт каждый тест: без этого результат зависел бы от пояса машины
+vi.mock("@/lib/time", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/time")>()),
+  readBrowserTimeZone: vi.fn(),
+}));
 
 vi.mock("@/lib/api", () => ({
   ApiError: class MockApiError extends Error {
@@ -36,6 +42,7 @@ const mockedTypes = vi.mocked(listMeetingTypes);
 const mockedAvailability = vi.mocked(getAvailability);
 const mockedSlots = vi.mocked(listSlots);
 const mockedCreate = vi.mocked(createMeeting);
+const mockedBrowserZone = vi.mocked(readBrowserTimeZone);
 
 // 2026-12-07T10:00Z — понедельник, 13:00 по Europe/Moscow
 const FIXED_NOW = Date.UTC(2026, 11, 7, 10, 0);
@@ -77,6 +84,11 @@ function startsFor(date: string): string[] {
   return ["09:00", "10:00"];
 }
 
+/** Моменты тех же стартов: Europe/Moscow — UTC+3 круглый год. */
+function startsAtFor(date: string): Date[] {
+  return startsFor(date).map((start) => new Date(`${date}T${start}:00+03:00`));
+}
+
 function chip(date: string) {
   const parts = dayChipParts(date);
   return screen.getByRole("button", { name: new RegExp(`^${parts.weekday}, ${parts.day} `) });
@@ -85,10 +97,16 @@ function chip(date: string) {
 describe("BookPage", () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: FIXED_NOW, shouldAdvanceTime: true });
+    mockedBrowserZone.mockReturnValue("Europe/Moscow");
     mockedTypes.mockResolvedValue(types);
     mockedAvailability.mockResolvedValue(seededAvailability);
     mockedSlots.mockImplementation((_typeId, date) => {
-      return Promise.resolve({ date, timezone: "Europe/Moscow", starts: startsFor(date) });
+      return Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: startsFor(date),
+        startsAt: startsAtFor(date),
+      });
     });
   });
 
@@ -185,10 +203,16 @@ describe("BookPage — подтверждение Записи", () => {
 
   beforeEach(() => {
     vi.useFakeTimers({ now: FIXED_NOW, shouldAdvanceTime: true });
+    mockedBrowserZone.mockReturnValue("Europe/Moscow");
     mockedTypes.mockResolvedValue(types);
     mockedAvailability.mockResolvedValue(seededAvailability);
     mockedSlots.mockImplementation((_typeId, date) => {
-      return Promise.resolve({ date, timezone: "Europe/Moscow", starts: startsFor(date) });
+      return Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: startsFor(date),
+        startsAt: startsAtFor(date),
+      });
     });
     mockedCreate.mockResolvedValue(createdMeeting);
   });
@@ -310,5 +334,367 @@ describe("BookPage — подтверждение Записи", () => {
 
     expect(await screen.findByText("Введите имя")).toBeTruthy();
     expect(screen.getByText("Похоже, в почте опечатка")).toBeTruthy();
+  });
+});
+
+describe("BookPage — Пояс гостя", () => {
+  const type = types[1];
+  const createdMeeting: MeetingDto = {
+    id: "0198f6a1-7a2b-7000-8000-0000000000ff",
+    meetingType: { id: type.id, name: "Разбор кода" },
+    date: window[0],
+    startTime: "09:00",
+    endTime: "10:00",
+    guest: { name: "Аня", email: "anya@example.com" },
+  };
+
+  /** Слоты рабочих дней с заданными стартами Пояса календаря (Europe/Moscow, UTC+3). */
+  function mockWeekdaySlots(starts: string[]): void {
+    mockedSlots.mockImplementation((_typeId, date) => {
+      const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+      const dayStarts = weekday === 0 || weekday === 6 ? [] : starts;
+      return Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: dayStarts,
+        startsAt: dayStarts.map((start) => new Date(`${date}T${start}:00+03:00`)),
+      });
+    });
+  }
+
+  async function openSlots() {
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+    await screen.findByText("Выберите время");
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: FIXED_NOW, shouldAdvanceTime: true });
+    mockedTypes.mockResolvedValue(types);
+    mockedAvailability.mockResolvedValue(seededAvailability);
+    mockedCreate.mockReset();
+    mockedCreate.mockResolvedValue(createdMeeting);
+    mockWeekdaySlots(["09:00", "10:00"]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("shows slots in the browser zone with a hint naming both zones", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+
+    await openSlots();
+
+    // 09:00 и 10:00 по Москве — 15:00 и 16:00 в Токио
+    expect(await screen.findByRole("button", { name: "15:00" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "16:00" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "09:00" })).toBeNull();
+    expect(
+      screen.getByText(
+        "Время показано в вашем поясе: Asia/Tokyo (UTC+9). Пояс календаря: Europe/Moscow (UTC+3).",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Время — Asia/Tokyo (UTC+9)")).toBeTruthy();
+  });
+
+  it("keeps the day strip in calendar days while marking a slot that falls on tomorrow", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+    // 22:00 и 23:00 по Москве — 04:00 и 05:00 следующего дня в Токио
+    mockWeekdaySlots(["22:00", "23:00"]);
+
+    await openSlots();
+
+    expect(await screen.findByRole("button", { name: "04:00 завтра" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "05:00 завтра" })).toBeTruthy();
+    // Выбранный день и лента остаются днями Пояса календаря
+    expect(chip(window[0]).getAttribute("aria-pressed")).toBe("true");
+    expect(chip(window[0]).getAttribute("aria-label")).toContain("сегодня");
+  });
+
+  it("marks a slot that falls on yesterday for the guest", async () => {
+    mockedBrowserZone.mockReturnValue("America/New_York");
+    // 02:00 по Москве — 18:00 предыдущего дня в Нью-Йорке (UTC−5)
+    mockWeekdaySlots(["02:00"]);
+
+    await openSlots();
+
+    expect(await screen.findByRole("button", { name: "18:00 вчера" })).toBeTruthy();
+  });
+
+  it("labels the zone with the offset in force at the shown slots, not at the current moment", async () => {
+    mockedBrowserZone.mockReturnValue("America/New_York");
+    // «Сейчас» — декабрь (UTC−5), но показанные слоты летние (UTC−4)
+    mockedSlots.mockImplementation((_typeId, date) =>
+      Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: ["09:00"],
+        startsAt: [new Date("2027-07-07T06:00:00Z")],
+      }),
+    );
+
+    await openSlots();
+
+    expect(await screen.findByRole("button", { name: "02:00" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Время показано в вашем поясе: America/New_York (UTC-4). Пояс календаря: Europe/Moscow (UTC+3).",
+      ),
+    ).toBeTruthy();
+  });
+
+  it.each([
+    { side: "winter slots (UTC-5)", startsAt: "2026-12-08T06:00:00Z", offset: "UTC-5" },
+    { side: "summer slots (UTC-4)", startsAt: "2027-07-07T06:00:00Z", offset: "UTC-4" },
+  ])(
+    "shows the same offset in the zone list and in the hint for $side",
+    async ({ startsAt, offset }) => {
+      mockedBrowserZone.mockReturnValue("America/New_York");
+      // «Сейчас» — 7 декабря 2026; слоты по разные стороны перехода на летнее время
+      mockedSlots.mockImplementation((_typeId, date) =>
+        Promise.resolve({
+          date,
+          timezone: "Europe/Moscow",
+          starts: ["09:00"],
+          startsAt: [new Date(startsAt)],
+        }),
+      );
+      const label = `America/New_York (${offset})`;
+
+      await openSlots();
+      fireEvent.click(screen.getByRole("button", { name: "Сменить пояс" }));
+      fireEvent.change(screen.getByRole("searchbox", { name: "Поиск пояса" }), {
+        target: { value: "new york" },
+      });
+
+      expect(await screen.findByRole("button", { name: label })).toBeTruthy();
+      expect(
+        screen.getByText(
+          `Время показано в вашем поясе: ${label}. Пояс календаря: Europe/Moscow (UTC+3).`,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
+  async function chooseNewYork() {
+    fireEvent.click(screen.getByRole("button", { name: "Сменить пояс" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Поиск пояса" }), {
+      target: { value: "new york" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "America/New_York (UTC-5)" }));
+    await screen.findByRole("button", { name: "01:00" });
+  }
+
+  it("returns to the browser zone with one action", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+    await openSlots();
+    await chooseNewYork();
+
+    fireEvent.click(screen.getByRole("button", { name: "Вернуться к поясу браузера" }));
+
+    expect(await screen.findByRole("button", { name: "15:00" })).toBeTruthy();
+    expect(screen.getByText("Время — Asia/Tokyo (UTC+9)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Вернуться к поясу браузера" })).toBeNull();
+  });
+
+  it("changes and resets the zone without requesting slots again", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+    await openSlots();
+    expect(mockedSlots).toHaveBeenCalledTimes(14);
+    const initialCalls = mockedSlots.mock.calls.slice();
+
+    await chooseNewYork();
+    expect(mockedSlots.mock.calls).toEqual(initialCalls);
+    fireEvent.click(screen.getByRole("button", { name: "Вернуться к поясу браузера" }));
+    await screen.findByRole("button", { name: "15:00" });
+    expect(mockedSlots.mock.calls).toEqual(initialCalls);
+  });
+
+  it("keeps an already selected slot when the zone changes and submits the same calendar time", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+    await openSlots();
+    fireEvent.click(await screen.findByRole("button", { name: "15:00" }));
+    await screen.findByText("Подтвердите Запись");
+
+    await chooseNewYork();
+
+    expect(screen.getByRole("button", { name: "01:00" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+    await screen.findByText("Запись подтверждена");
+    expect(mockedCreate).toHaveBeenCalledExactlyOnceWith({
+      meetingTypeId: type.id,
+      date: window[0],
+      startTime: "09:00",
+      guest: { name: "Аня", email: "anya@example.com" },
+    });
+  });
+
+  it("shows no extra hint or day marks when the browser zone equals the calendar zone", async () => {
+    mockedBrowserZone.mockReturnValue("Europe/Moscow");
+    mockWeekdaySlots(["22:00", "23:00"]);
+
+    await openSlots();
+
+    expect(await screen.findByRole("button", { name: "22:00" })).toBeTruthy();
+    expect(
+      screen.getByText(/Пояс календаря: Europe\/Moscow \(UTC\+3\) — время показано/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/в вашем поясе/)).toBeNull();
+    expect(screen.queryByText("завтра")).toBeNull();
+    expect(screen.queryByText("вчера")).toBeNull();
+  });
+
+  it.each([
+    ["the browser reports no zone", undefined],
+    ["the browser zone is not supported", "Mars/Olympus_Mons"],
+  ])("falls back to the calendar zone when %s", async (_case, browserZone) => {
+    mockedBrowserZone.mockReturnValue(browserZone);
+
+    await openSlots();
+
+    expect(await screen.findByRole("button", { name: "09:00" })).toBeTruthy();
+    expect(screen.getByText("Время — Europe/Moscow (UTC+3)")).toBeTruthy();
+    expect(screen.queryByText(/в вашем поясе/)).toBeNull();
+  });
+
+  it("books a slot picked in another zone with the calendar date and time, without a guest zone", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+    await openSlots();
+    fireEvent.click(await screen.findByRole("button", { name: "15:00" }));
+    await screen.findByText("Подтвердите Запись");
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+
+    await screen.findByText("Запись подтверждена");
+    expect(mockedCreate).toHaveBeenCalledTimes(1);
+    expect(mockedCreate).toHaveBeenCalledWith({
+      meetingTypeId: type.id,
+      date: window[0],
+      startTime: "09:00",
+      guest: { name: "Аня", email: "anya@example.com" },
+    });
+  });
+});
+
+describe("BookPage — подтверждение в Поясе гостя", () => {
+  const type = types[1];
+
+  /** Встреча на [start]–[end] Пояса календаря в первый день Окна записи. */
+  function meetingAt(start: string, end: string): MeetingDto {
+    return {
+      id: "0198f6a1-7a2b-7000-8000-0000000000ff",
+      meetingType: { id: type.id, name: "Разбор кода" },
+      date: window[0],
+      startTime: start,
+      endTime: end,
+      guest: { name: "Аня", email: "anya@example.com" },
+    };
+  }
+
+  /** Слоты рабочих дней с заданными стартами Пояса календаря (Europe/Moscow, UTC+3). */
+  function mockWeekdaySlots(starts: string[]): void {
+    mockedSlots.mockImplementation((_typeId, date) => {
+      const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+      const dayStarts = weekday === 0 || weekday === 6 ? [] : starts;
+      return Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: dayStarts,
+        startsAt: dayStarts.map((start) => new Date(`${date}T${start}:00+03:00`)),
+      });
+    });
+  }
+
+  /** Тип → первый слот [slotName] → Данные гостя → «Подтвердить Запись». */
+  async function book(slotName: string) {
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+    fireEvent.click(await screen.findByRole("button", { name: slotName }));
+    await screen.findByText("Подтвердите Запись");
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+    await screen.findByText("Запись подтверждена");
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: FIXED_NOW, shouldAdvanceTime: true });
+    mockedBrowserZone.mockReturnValue("Europe/Moscow");
+    mockedTypes.mockResolvedValue(types);
+    mockedAvailability.mockResolvedValue(seededAvailability);
+    mockWeekdaySlots(["09:00", "10:00"]);
+    mockedCreate.mockReset();
+    mockedCreate.mockResolvedValue(meetingAt("09:00", "10:00"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("shows the meeting in the guest zone and also in the calendar zone when they differ", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+
+    await book("15:00");
+
+    expect(screen.getByText("понедельник, 7 декабря")).toBeTruthy();
+    expect(screen.getByText("15:00–16:00 · Asia/Tokyo (UTC+9)")).toBeTruthy();
+    expect(screen.getByText("В Поясе календаря")).toBeTruthy();
+    expect(
+      screen.getByText("понедельник, 7 декабря, 09:00–10:00 · Europe/Moscow (UTC+3)"),
+    ).toBeTruthy();
+  });
+
+  it("moves the date to the guest day when the meeting crosses midnight for the guest", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+    mockWeekdaySlots(["22:00"]);
+    mockedCreate.mockResolvedValue(meetingAt("22:00", "23:00"));
+
+    await book("04:00 завтра");
+
+    expect(screen.getByText("вторник, 8 декабря")).toBeTruthy();
+    expect(screen.getByText("04:00–05:00 · Asia/Tokyo (UTC+9)")).toBeTruthy();
+    expect(
+      screen.getByText("понедельник, 7 декабря, 22:00–23:00 · Europe/Moscow (UTC+3)"),
+    ).toBeTruthy();
+  });
+
+  it("shows the zone chosen in the selector instead of the browser zone", async () => {
+    mockedBrowserZone.mockReturnValue("Asia/Tokyo");
+    render(<BookPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Разбор кода/ }));
+    await screen.findByRole("button", { name: "15:00" });
+    fireEvent.click(screen.getByRole("button", { name: "Сменить пояс" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Поиск пояса" }), {
+      target: { value: "new york" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "America/New_York (UTC-5)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "01:00" }));
+    await screen.findByText("Подтвердите Запись");
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "Аня" } });
+    fireEvent.change(screen.getByLabelText("Почта"), { target: { value: "anya@example.com" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Подтвердить Запись/ }));
+
+    await screen.findByText("Запись подтверждена");
+    expect(screen.getByText("01:00–02:00 · America/New_York (UTC-5)")).toBeTruthy();
+    expect(
+      screen.getByText("понедельник, 7 декабря, 09:00–10:00 · Europe/Moscow (UTC+3)"),
+    ).toBeTruthy();
+  });
+
+  it("shows the meeting once when the guest zone equals the calendar zone", async () => {
+    await book("09:00");
+
+    expect(screen.getByText("09:00–10:00 · Europe/Moscow (UTC+3)")).toBeTruthy();
+    expect(screen.queryByText("В Поясе календаря")).toBeNull();
   });
 });

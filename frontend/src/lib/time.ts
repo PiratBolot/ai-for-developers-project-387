@@ -1,6 +1,6 @@
-// Правила времени на экране (ADR-0004): единственный Пояс календарь —
+// Правила времени на экране (ADR-0004, ADR-0009): единственный Пояс календаря —
 // IANA-строка из Доступности; «сегодня» Окна записи — календарный день Пояса.
-// Локальный пояс браузера не используется нигде.
+// Пояс гостя (браузер или выбранный вручную) влияет только на показ времени.
 
 /** Сегодняшняя дата «YYYY-MM-DD» в Поясе календаря. */
 export function todayInZone(timeZone: string, now: number = Date.now()): string {
@@ -36,6 +36,96 @@ export function timeZoneLabel(timeZone: string, now: number = Date.now()): strin
   const offset =
     minutes === 0 ? `${match[1]}${Number(match[2])}` : `${match[1]}${Number(match[2])}:${match[3]}`;
   return `${timeZone} (UTC${offset})`;
+}
+
+/** Пояс браузера: IANA-строка или undefined, если браузер её не сообщил. */
+export function readBrowserTimeZone(): string | undefined {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+}
+
+/** Поддерживает ли среда этот IANA-пояс. */
+export function isSupportedTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Пояс гостя по умолчанию: пояс браузера, а без него или без поддержки — Пояс календаря. */
+export function defaultGuestZone(browserZone: string | undefined, calendarZone: string): string {
+  return browserZone !== undefined && isSupportedTimeZone(browserZone) ? browserZone : calendarZone;
+}
+
+/** Время момента «HH:MM» в заданном поясе. */
+export function formatTimeInZone(instant: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(instant);
+}
+
+/** Календарная дата момента «YYYY-MM-DD» в заданном поясе. */
+export function dateInZone(instant: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant);
+}
+
+/** Разница в днях между двумя датами «YYYY-MM-DD» (to − from). */
+function daysBetween(from: string, to: string): number {
+  return Math.round(
+    (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86_400_000,
+  );
+}
+
+const DAY_SHIFT_LABELS: Record<number, string> = {
+  [-2]: "позавчера",
+  [-1]: "вчера",
+  1: "завтра",
+  2: "послезавтра",
+};
+
+/**
+ * Пометка дня слота: у слота даты [calendarDate] в Поясе календаря — «завтра»
+ * или «вчера», если в Поясе гостя дата момента другая; иначе null. Смещение
+ * поясов не превышает 26 часов, поэтому хватает ±2 дней.
+ */
+export function slotDayShiftLabel(
+  instant: Date,
+  guestZone: string,
+  calendarDate: string,
+): string | null {
+  return DAY_SHIFT_LABELS[daysBetween(calendarDate, dateInZone(instant, guestZone))] ?? null;
+}
+
+/** Поддерживаемые IANA-пояса по алфавиту; [extra] — пояса, которые должны быть в списке. */
+export function supportedTimeZones(extra: string[] = []): string[] {
+  const zones = new Set(Intl.supportedValuesOf("timeZone"));
+  zones.add("UTC");
+  for (const zone of extra) {
+    zones.add(zone);
+  }
+  return [...zones].sort();
+}
+
+/** Пояс в списке выбора: IANA-значение и метка «Asia/Tokyo (UTC+9)». */
+export type TimeZoneOption = { value: string; label: string };
+
+/** Поддерживаемые пояса с метками смещения на момент [now]. */
+export function timeZoneOptions(extra: string[] = [], now: number = Date.now()): TimeZoneOption[] {
+  return supportedTimeZones(extra).map((value) => ({ value, label: timeZoneLabel(value, now) }));
+}
+
+/** Поиск по названию или смещению: без регистра, «_» и пробел равнозначны («new york», «utc+9»). */
+export function filterTimeZoneOptions(options: TimeZoneOption[], query: string): TimeZoneOption[] {
+  const normalize = (text: string): string => text.toLowerCase().replaceAll("_", " ");
+  const needle = normalize(query.trim());
+  if (needle === "") {
+    return options;
+  }
+  return options.filter((option) => normalize(option.label).includes(needle));
 }
 
 /** Подписи чипа дня: «пн», «7», «дек.». */

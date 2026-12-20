@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "test:dst": "playwright test --config playwright.dst.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

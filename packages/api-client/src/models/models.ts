@@ -111,7 +111,17 @@ export interface SlotsResponse {
    * Свободные старты «HH:MM» по возрастанию; вне Окна записи — пустой (ADR-0004)
    */
   starts: Array<string>;
+  /**
+   * Моменты времени тех же стартов в UTC (ISO-8601), в том же порядке, что и
+   * `starts`: i-й элемент — момент i-го старта «HH:MM» даты в Поясе календаря
+   * с учётом перехода на летнее время; вне Окна записи — пустой
+   */
+  startsAt: Array<Date>;
 }
+/**
+ * An instant in coordinated universal time (UTC)"
+ */
+export type UtcDateTime = Date;
 /**
  * Доступность — интервалы семи дней недели в Поясе календаря (ADR-0002).
  */
