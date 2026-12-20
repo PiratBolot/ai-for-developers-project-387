@@ -1,4 +1,4 @@
-name: triage
+name: opencode-triage
 
 # Автотриаж новых issue: агент читает обращение и документацию репозитория и
 # оставляет один комментарий, если в документации есть готовый ответ.
@@ -13,7 +13,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: triage-${{ github.event.issue.number }}
+  group: opencode-triage-${{ github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:
