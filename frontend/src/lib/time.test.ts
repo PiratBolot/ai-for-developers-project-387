@@ -6,6 +6,7 @@ import {
   dateInZone,
   dayChipParts,
   defaultGuestZone,
+  filterTimeZoneOptions,
   formatDateLong,
   formatTimeInZone,
   hhmmToMinutes,
@@ -14,6 +15,7 @@ import {
   minutesToHhmm,
   slotDayShiftLabel,
   supportedTimeZones,
+  timeZoneOptions,
   todayInZone,
   timeZoneLabel,
   weekdayIndex,
@@ -204,5 +206,56 @@ describe("supportedTimeZones", () => {
 
   it("adds the requested zones that the runtime does not list", () => {
     expect(supportedTimeZones(["Asia/Tokyo", "Etc/Custom"])).toContain("Etc/Custom");
+  });
+});
+
+describe("timeZoneOptions", () => {
+  it("labels every supported zone with its UTC offset at the given moment", () => {
+    // Asia/Kolkata среда может перечислять под псевдонимом — просим добавить явно
+    const options = timeZoneOptions(["Asia/Kolkata"], NOW);
+    expect(options.find((option) => option.value === "Asia/Tokyo")?.label).toBe(
+      "Asia/Tokyo (UTC+9)",
+    );
+    expect(options.find((option) => option.value === "Asia/Kolkata")?.label).toBe(
+      "Asia/Kolkata (UTC+5:30)",
+    );
+    expect(options.find((option) => option.value === "America/New_York")?.label).toBe(
+      "America/New_York (UTC-5)",
+    );
+    expect(options.length).toBe(supportedTimeZones(["Asia/Kolkata"]).length);
+  });
+
+  it("follows the offset in force at the given moment", () => {
+    const summer = Date.UTC(2027, 6, 7, 10, 0);
+    expect(
+      timeZoneOptions([], summer).find((option) => option.value === "America/New_York")?.label,
+    ).toBe("America/New_York (UTC-4)");
+  });
+});
+
+describe("filterTimeZoneOptions", () => {
+  const options = timeZoneOptions(["Asia/Tokyo"], NOW);
+
+  it("returns every option for an empty query", () => {
+    expect(filterTimeZoneOptions(options, "  ")).toEqual(options);
+  });
+
+  it("finds a zone by part of its name, ignoring case and underscores", () => {
+    expect(filterTimeZoneOptions(options, "tokyo").map((option) => option.value)).toEqual([
+      "Asia/Tokyo",
+    ]);
+    expect(filterTimeZoneOptions(options, "NEW york").map((option) => option.value)).toContain(
+      "America/New_York",
+    );
+  });
+
+  it("finds zones by UTC offset", () => {
+    const values = filterTimeZoneOptions(options, "utc+9)").map((option) => option.value);
+    expect(values).toContain("Asia/Tokyo");
+    expect(values).not.toContain("Europe/Moscow");
+  });
+
+  it("returns an empty list when nothing matches", () => {
+    expect(filterTimeZoneOptions(options, "atlantis")).toEqual([]);
   });
 });

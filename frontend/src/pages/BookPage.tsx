@@ -16,7 +16,13 @@ import {
   type MeetingTypeDto,
   type SlotsDto,
 } from "@/lib/api";
-import { bookingWindow, defaultGuestZone, readBrowserTimeZone, timeZoneLabel } from "@/lib/time";
+import {
+  bookingWindow,
+  defaultGuestZone,
+  isSupportedTimeZone,
+  readBrowserTimeZone,
+  timeZoneLabel,
+} from "@/lib/time";
 import { fieldErrorsToRecord, validateGuestInput } from "@/lib/validation";
 import { DayStrip, type DayStripDay } from "@/components/book/DayStrip";
 import {
@@ -27,6 +33,7 @@ import {
 import { MeetingTypeList } from "@/components/book/MeetingTypeList";
 import { ResultPanel } from "@/components/book/ResultPanel";
 import { SlotPicker, type SlotAlertKind, type SlotOption } from "@/components/book/SlotPicker";
+import { TimeZonePicker } from "@/components/book/TimeZonePicker";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 type TypesState = { status: "loading" } | { status: "ready"; types: MeetingTypeDto[] };
@@ -54,6 +61,7 @@ export function BookPage() {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<MeetingDto | null>(null);
   const [alert, setAlert] = useState<SlotAlertKind | null>(null);
+  const [chosenZone, setChosenZone] = useState<string | null>(null);
   const browserZone = useMemo(() => readBrowserTimeZone(), []);
   const refreshSeq = useRef(0);
   const slotZoneRef = useRef<HTMLDivElement>(null);
@@ -206,7 +214,9 @@ export function BookPage() {
     }
   };
 
-  const guestZone = calendarZone === null ? null : defaultGuestZone(browserZone, calendarZone);
+  const defaultZone = calendarZone === null ? null : defaultGuestZone(browserZone, calendarZone);
+  const guestZone = chosenZone ?? defaultZone;
+  const browserZoneUsed = browserZone !== undefined && isSupportedTimeZone(browserZone);
   const guestTzLabel = guestZone === null ? null : timeZoneLabel(guestZone);
   const windowDays: DayStripDay[] =
     calendarZone === null
@@ -289,6 +299,17 @@ export function BookPage() {
                     ? `Пояс календаря: ${timeZoneLabel(calendarZone)} — время показано в Поясе календаря.`
                     : `Время показано в вашем поясе: ${timeZoneLabel(guestZone)}. Пояс календаря: ${timeZoneLabel(calendarZone)}.`}
                 </p>
+                <TimeZonePicker
+                  guestZone={guestZone}
+                  calendarZone={calendarZone}
+                  isDefault={chosenZone === null}
+                  resetLabel={
+                    browserZoneUsed ? "Вернуться к поясу браузера" : "Вернуться к поясу календаря"
+                  }
+                  // Пояс по умолчанию не хранится отдельным выбором — это «не выбирали»
+                  onSelect={(zone) => setChosenZone(zone === defaultZone ? null : zone)}
+                  onReset={() => setChosenZone(null)}
+                />
                 <SlotPicker
                   slots={slotsByDate[selectedDate] ?? []}
                   date={selectedDate}

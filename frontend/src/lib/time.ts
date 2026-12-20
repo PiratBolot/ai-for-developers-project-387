@@ -110,6 +110,24 @@ export function supportedTimeZones(extra: string[] = []): string[] {
   return [...zones].sort();
 }
 
+/** Пояс в списке выбора: IANA-значение и метка «Asia/Tokyo (UTC+9)». */
+export type TimeZoneOption = { value: string; label: string };
+
+/** Поддерживаемые пояса с метками смещения на момент [now]. */
+export function timeZoneOptions(extra: string[] = [], now: number = Date.now()): TimeZoneOption[] {
+  return supportedTimeZones(extra).map((value) => ({ value, label: timeZoneLabel(value, now) }));
+}
+
+/** Поиск по названию или смещению: без регистра, «_» и пробел равнозначны («new york», «utc+9»). */
+export function filterTimeZoneOptions(options: TimeZoneOption[], query: string): TimeZoneOption[] {
+  const normalize = (text: string): string => text.toLowerCase().replaceAll("_", " ");
+  const needle = normalize(query.trim());
+  if (needle === "") {
+    return options;
+  }
+  return options.filter((option) => normalize(option.label).includes(needle));
+}
+
 /** Подписи чипа дня: «пн», «7», «дек.». */
 export function dayChipParts(date: string): { weekday: string; day: string; month: string } {
   const utc = new Date(`${date}T00:00:00Z`);
