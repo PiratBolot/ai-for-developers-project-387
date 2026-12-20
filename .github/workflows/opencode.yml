@@ -95,7 +95,7 @@ jobs:
       ${{ needs.budget.outputs.allowed == 'true' &&
           needs.budget.outputs.attempt == github.run_attempt }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     outputs:
       reason: ${{ steps.agent.outputs.reason }}
     permissions:
@@ -249,7 +249,7 @@ jobs:
             printf 'Comment:\n%s\n' "$COMMENT_BODY"
           } > "$RUNNER_TEMP/prompt.txt"
           set +e
-          timeout -k 10s 600s opencode run --standalone --auto --archived \
+          timeout -k 10s 1800s opencode run --standalone --auto --archived \
             --model "$OPENCODE_MODEL" \
             < "$RUNNER_TEMP/prompt.txt"
           code=$?
