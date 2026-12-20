@@ -270,7 +270,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: write
-      pull-requests: read
+      pull-requests: write # gh issue comment использует addComment и для PR
     steps:
       - name: Publish outcome without model
         shell: bash
