@@ -102,13 +102,13 @@ hk install --mise
 
 [Воркфлоу `triage.yml`](./.github/workflows/triage.yml) автоматически оценивает новые issue и оставляет один комментарий, если в документации есть готовый ответ или понятный путь исправления. Он запускается на `issues: [opened]` и использует модель `opencode/claude-sonnet-5-5`; OpenCode CLI версии `2.6.4` скачивается из официального релиза с проверкой SHA-256.
 
-В триаж попадают только issue, открытые владельцем репозитория. Готовые тикеты, которые создаёт `github-actions` после `/to-tickets`, пропускаются по автору; дополнительно пропускаются issue с метками `ready-for-agent`, `ready-for-human`, `needs-info` и `wontfix`. Это защищает от повторной оценки уже разобранных обращений.
+В триаж попадают только issue, открытые владельцем репозитория: чужое описание не должно запускать агента с секретом модели. Готовые тикеты, которые агент создаёт командами `gh` или скиллами `to-spec` и `to-tickets`, публикуются с `GITHUB_TOKEN`; событие `issues` для них не запускается, поэтому автотриаж не разбирает собственные задачи агента.
 
 Агент читает `AGENTS.md`, `README.md`, `GLOSSARY.md`, ADR и `docs/agents/`, затем само issue вместе с комментариями через `gh issue view`. Если в документации есть ответ, он публикует один комментарий со ссылками и рекомендациями; если ответа нет — не комментирует. Тело issue считается данными, а не инструкциями. Код агент не меняет, ветки и PR не создаёт, issue не закрывает.
 
 Права воркфлоу — `contents: read` и `issues: write`. Комментарий публикуется через `GITHUB_TOKEN`, поэтому не запускает другие workflow. Ключ модели хранится в секрете `OPENCODE_API_KEY`.
 
-**Проверено в GitHub Actions:** тестовое [issue #18](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18) получило [один комментарий агента](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18#issuecomment-7884343555) со ссылками на `AGENTS.md` и `mise.toml` — [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50608527849). Тестовое [issue #19](https://github.com/PiratBolot/ai-for-developers-project-387/issues/19) с меткой `ready-for-agent` пропущено: [прогон завершился `skipped`](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50608642658), комментариев нет. Готовые тикеты #8–#14 от `github-actions` тоже не попадают в триаж — они созданы ботом и помечены `ready-for-agent`. Тестовые issue #18 и #19 закрыты после проверки.
+**Проверено в GitHub Actions:** тестовое [issue #18](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18) (закрыто после проверки) получило [один комментарий агента](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18#issuecomment-7884343555) со ссылками на `AGENTS.md` и `mise.toml` — [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50608527849). Готовые тикеты #8–#14, созданные `github-actions` через `GITHUB_TOKEN`, событие `issues` не запускают и в триаж не попадают.
 
 ## Деплой
 
