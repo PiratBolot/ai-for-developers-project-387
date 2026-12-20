@@ -1,6 +1,7 @@
-// Конфиг E2E (тикет #30, ADR-0008): один headless Chromium, один happy-path
-// сценарий. Стек поднимает scripts/e2e.mjs — адрес собранного vite preview
-// приходит окружением (E2E_BASE_URL); без него — дефолт локального прогона
+// Конфиг E2E (тикет #30, ADR-0008): один headless Chromium, happy-path
+// сценарии (основной и Гость из другого пояса, ADR-0009). Стек поднимает
+// scripts/e2e.mjs — адрес собранного vite preview приходит окружением
+// (E2E_BASE_URL); без него — дефолт локального прогона
 // `pnpm --filter @call-calendar/e2e test` против стека на дефолтных портах.
 import { defineConfig } from "@playwright/test";
 
@@ -9,7 +10,7 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   forbidOnly: true,
-  // Один сценарий, один воркер — E2E не про параллельность (ADR-0008)
+  // Сценарии идут по очереди в одном воркере — E2E не про параллельность (ADR-0008)
   workers: 1,
   fullyParallel: false,
   reporter: "list",

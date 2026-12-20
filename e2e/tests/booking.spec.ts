@@ -4,6 +4,8 @@
 // Доступность уже предзаполнена (Пн–Пт 09:00–17:00, Europe/Moscow).
 // Ошибочные ветки (409/422/400) в E2E не гоняются — их закрывают
 // интеграционные и компонентные слои.
+// Второй сценарий (тикет #14, ADR-0009): Гость из другого пояса — слоты в поясе
+// браузера, смена пояса в селекторе, подтверждение в двух поясах.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -91,6 +93,11 @@ function escapeRegExp(text: string): string {
 /** Regex для текста с Intl-датой: неразрывные пробелы на экране → \\s. */
 function flexible(text: string): RegExp {
   return new RegExp(escapeRegExp(text).replaceAll(" ", "\\s"));
+}
+
+/** Regex на текст целиком; неразрывные пробелы Intl на экране → \\s. */
+function exactly(text: string): RegExp {
+  return new RegExp(`^${escapeRegExp(text).replaceAll(" ", "\\s")}$`);
 }
 
 /**
@@ -196,4 +203,117 @@ test("Гость записывается на встречу — она поя�
   ).toBeVisible();
   await expect(card.getByText(GUEST_EMAIL)).toBeVisible();
   await expect(card.getByText(GUEST_COMMENT)).toBeVisible();
+});
+
+// ——— Гость из другого пояса (ADR-0009) ———
+// Зеркала форматирования Пояса гостя (frontend/src/lib/time.ts).
+
+function formatTimeInZone(instant: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(instant);
+}
+
+const BROWSER_ZONE = "Asia/Tokyo";
+const CHOSEN_ZONE = "America/New_York";
+
+test.describe("Гость из другого часового пояса", () => {
+  // Пояс браузера задан явно — прогон не зависит от пояса машины
+  test.use({ timezoneId: BROWSER_ZONE });
+
+  test("видит слоты в поясе браузера, выбирает другой пояс и записывается", async ({ page }) => {
+    const typeName = "Встреча из другого пояса";
+    const guestName = "Гость из другого пояса";
+
+    // ——— Подготовка: Пояс календаря и Тип встречи прямыми API-запросами ———
+    const availabilityResponse = await fetch(`${apiBase}/public/v1/availability`);
+    expect(availabilityResponse.status).toBe(200);
+    const { timezone } = (await availabilityResponse.json()) as { timezone: string };
+    expect(timezone).not.toBe(BROWSER_ZONE);
+    expect(timezone).not.toBe(CHOSEN_ZONE);
+
+    const createResponse = await fetch(`${apiBase}/public/v1/meeting-types`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: typeName,
+        description: "Сценарий Гостя с поясом браузера, отличным от Пояса календаря",
+        durationMinutes: DURATION_MINUTES,
+      }),
+    });
+    expect(createResponse.status).toBe(201);
+    const { id: typeId } = (await createResponse.json()) as { id: string };
+
+    const now = Date.now();
+    const targetDate = pickTargetDate(timezone, now);
+
+    // Ожидаемый первый Слот — из ответа API: старт «HH:MM» Пояса календаря и момент
+    const slotsResponse = await fetch(
+      `${apiBase}/public/v1/meeting-types/${typeId}/slots?date=${targetDate}`,
+    );
+    expect(slotsResponse.status).toBe(200);
+    const slots = (await slotsResponse.json()) as { starts: string[]; startsAt: string[] };
+    expect(slots.starts.length).toBeGreaterThan(0);
+    const calendarStart = slots.starts[0];
+    const calendarEnd = minutesToHhmm(
+      Number(calendarStart.slice(0, 2)) * 60 + Number(calendarStart.slice(3)) + DURATION_MINUTES,
+    );
+    const startsAt = new Date(slots.startsAt[0]);
+    const endsAt = new Date(startsAt.getTime() + DURATION_MINUTES * 60_000);
+
+    // ——— Гость: Тип встречи и день Окна записи (лента — в днях Пояса календаря) ———
+    await page.goto("/book");
+    await page.getByRole("button", { name: new RegExp(escapeRegExp(typeName)) }).click();
+    const dayChip = dayChipWithSlots(page, targetDate);
+    await expect(dayChip).toBeVisible();
+    await dayChip.click();
+
+    // ——— Слоты в поясе браузера и подсказка с обоими поясами ———
+    const calendarLabel = timeZoneLabel(timezone, now);
+    await expect(
+      page.getByText(
+        `Время показано в вашем поясе: ${timeZoneLabel(BROWSER_ZONE, now)}. Пояс календаря: ${calendarLabel}.`,
+      ),
+    ).toBeVisible();
+    const browserTime = formatTimeInZone(startsAt, BROWSER_ZONE);
+    expect(browserTime).not.toBe(calendarStart);
+    await expect(page.getByRole("button", { name: new RegExp(`^${browserTime}`) }).first()).toBeVisible();
+
+    // ——— Смена пояса в селекторе: слоты пересчитываются на месте ———
+    await page.getByRole("button", { name: "Сменить пояс" }).click();
+    await page.getByRole("searchbox", { name: "Поиск пояса" }).fill("new york");
+    const chosenLabel = timeZoneLabel(CHOSEN_ZONE, now);
+    await page.getByRole("button", { name: chosenLabel }).click();
+    await expect(
+      page.getByText(`Время показано в вашем поясе: ${chosenLabel}. Пояс календаря: ${calendarLabel}.`),
+    ).toBeVisible();
+    const chosenTime = formatTimeInZone(startsAt, CHOSEN_ZONE);
+    await page.getByRole("button", { name: new RegExp(`^${chosenTime}`) }).first().click();
+
+    // ——— Запись ———
+    await page.getByLabel("Имя").fill(guestName);
+    await page.getByLabel("Почта").fill("guest-tz@e2e.example");
+    await page.getByRole("button", { name: "Подтвердить Запись" }).click();
+
+    // ——— Подтверждение: время в выбранном Поясе гостя и в Поясе календаря ———
+    const resultPanel = page.locator('[data-slot="card"]');
+    await expect(resultPanel.getByText("Запись подтверждена")).toBeVisible();
+    const guestDate = todayInZone(CHOSEN_ZONE, startsAt.getTime());
+    // Строка даты целиком: дата Пояса календаря входит и в соседнюю строку подтверждения
+    await expect(resultPanel.getByText(exactly(formatDateLong(guestDate)))).toBeVisible();
+    await expect(
+      resultPanel.getByText(
+        `${chosenTime}–${formatTimeInZone(endsAt, CHOSEN_ZONE)} · ${chosenLabel}`,
+      ),
+    ).toBeVisible();
+    await expect(resultPanel.getByText("В Поясе календаря")).toBeVisible();
+    await expect(
+      resultPanel.getByText(
+        flexible(`${formatDateLong(targetDate)}, ${calendarStart}–${calendarEnd} · ${calendarLabel}`),
+      ),
+    ).toBeVisible();
+  });
 });
