@@ -150,7 +150,7 @@ jobs:
             exit 0
           fi
           {
-            printf 'Авторевью для `%s` · [Логи](%s/%s/actions/runs/%s)\n\n' \
+            printf "Авторевью для \`%s\` · [Логи](%s/%s/actions/runs/%s)\n\n" \
               "$HEAD_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             cat "$RUNNER_TEMP/opencode-review/review.md"
           } > "$RUNNER_TEMP/review-comment.md"

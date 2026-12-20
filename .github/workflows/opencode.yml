@@ -255,7 +255,7 @@ jobs:
           code=$?
           case "$code" in
             0) reason=success ;;
-            124|137) reason=timeout ;;
+            124|137) reason='timeout' ;;
             *) reason=agent_failed ;;
           esac
           echo "reason=$reason" >> "$GITHUB_OUTPUT"
@@ -286,7 +286,7 @@ jobs:
           set -euo pipefail
           reason=${GATE_REASON:-${AGENT_REASON:-infra}}
           if [ "$AGENT_RESULT" = timed_out ]; then
-            reason=timeout
+            reason='timeout'
           elif [ "$AGENT_RESULT" = cancelled ]; then
             reason=agent_failed
           fi
@@ -296,7 +296,7 @@ jobs:
           # Снимок актуального SHA после остановки агента; при сбое API остаётся SHA допуска.
           latest=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.head.sha' 2>/dev/null) || latest=''
           sha=${latest:-${SHA:-unknown}}
-          printf 'OpenCode: **нужен человек**.\n\nПричина: `%s`.\nПоследний head SHA: `%s`.\n[Логи](%s/%s/actions/runs/%s/attempts/%s).\n\nНеопределённую причину проверьте по логам; автоматического повтора нет.\n' \
+          printf "OpenCode: **нужен человек**.\n\nПричина: \`%s\`.\nПоследний head SHA: \`%s\`.\n[Логи](%s/%s/actions/runs/%s/attempts/%s).\n\nНеопределённую причину проверьте по логам; автоматического повтора нет.\n" \
             "$reason" "$sha" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
             > "$RUNNER_TEMP/outcome.md"
           gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/outcome.md"
