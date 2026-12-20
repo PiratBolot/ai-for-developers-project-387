@@ -5,6 +5,8 @@
 // `pnpm --filter @call-calendar/e2e test` против стека на дефолтных портах.
 import { defineConfig } from "@playwright/test";
 
+const evidence = process.env.E2E_EVIDENCE === "1";
+
 export default defineConfig({
   testDir: "tests",
   timeout: 60_000,
@@ -13,11 +15,12 @@ export default defineConfig({
   // Сценарии идут по очереди в одном воркере — E2E не про параллельность (ADR-0008)
   workers: 1,
   fullyParallel: false,
-  reporter: "list",
+  reporter: evidence ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:4173",
     headless: true,
-    trace: "retain-on-failure",
+    trace: evidence ? "on" : "retain-on-failure",
+    screenshot: evidence ? "on" : "only-on-failure",
   },
   // Один headless Chromium — мультибраузер вне скоупа спеки
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],

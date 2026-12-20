@@ -1,0 +1,89 @@
+name: browser-check
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Browser evidence for PR head
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      E2E_EVIDENCE: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Record actual revision
+        run: |
+          set -euo pipefail
+          mkdir -p browser-evidence
+          git rev-parse HEAD > browser-evidence/head-sha.txt
+          test "$(cat browser-evidence/head-sha.txt)" = "$EXPECTED_SHA"
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+
+      - name: Install dependencies and browser system libraries
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @call-calendar/e2e exec playwright install --with-deps chromium
+
+      - name: Check running application in Chromium
+        id: scenarios
+        run: |
+          set -euo pipefail
+          node scripts/e2e.mjs 2>&1 | tee browser-evidence/e2e.log
+          test -n "$(find e2e/test-results -name trace.zip -print -quit)"
+          test -n "$(find e2e/test-results -name '*.png' -print -quit)"
+
+      - name: Record verification result
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ steps.scenarios.outcome }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          mkdir -p browser-evidence
+          jq -n --arg expected "$EXPECTED_SHA" \
+            --arg actual "$(git rev-parse HEAD)" --arg result "$RESULT" \
+            --arg pr "$PR_NUMBER" \
+            --arg logs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{expectedHeadSha: $expected, actualHeadSha: $actual, result: $result,
+              pullRequest: $pr, command: "node scripts/e2e.mjs", logs: $logs,
+              environment: "isolated PostgreSQL + Spring Boot + built Vite preview + Chromium",
+              scenarios: ["Guest in Asia/Tokyo switches to America/New_York and books; confirmation in both zones",
+                "Guest in calendar zone books; meeting appears in owner upcoming list"]}' \
+            > browser-evidence/result.json
+          {
+            printf '## Browser check\n\nHead SHA: %s\n\nResult: %s\n\n' "$EXPECTED_SHA" "$RESULT"
+            printf 'Open the browser-evidence artifact: result.json, playwright-report/index.html, traces and screenshots.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload browser evidence including successful traces
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-evidence-${{ github.event.pull_request.head.sha }}
+          path: |
+            browser-evidence/
+            e2e/playwright-report/
+            e2e/test-results/
+          if-no-files-found: error
+          retention-days: 30
