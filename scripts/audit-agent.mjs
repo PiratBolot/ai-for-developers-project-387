@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { auditIds } from './audit-contract.mjs';
+import { auditIds, isHomepageUrl } from './audit-contract.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const canonical = value => Array.isArray(value) ? value.map(canonical) :
@@ -17,9 +17,12 @@ function canonicalEvidence(details) {
   return evidence;
 }
 const journalMarker = '<!-- lighthouse-journal:v1 -->';
+const findingMarkerLine = /^<!-- lighthouse-finding:v1:live:[a-f0-9]{64}:[a-z-]+ -->$/;
+const githubActionsBotId = 41898282;
 const contains = (body, marker) => (body ?? '').split(/\r?\n/).some(line => line.trim() === marker);
-function uniqueIssue(issues, marker) {
-  const matches = issues.filter(issue => contains(issue.body, marker));
+function uniqueIssue(issues, marker, { includeAdoptions = false } = {}) {
+  const matches = issues.filter(issue => contains(issue.body, marker) ||
+    (includeAdoptions && issue.adoptedMarkers?.includes(marker)));
   if (matches.length > 1) throw new Error(`Multiple issues have marker ${marker}; manual reconciliation required`);
   return matches[0] ?? null;
 }
@@ -32,7 +35,7 @@ export function planAudit({ metadata, findings, issues }) {
   let page = null;
   if (metadata.requestedUrl) {
     const url = new URL(metadata.requestedUrl);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Invalid collector page');
+    if (!isHomepageUrl(url)) throw new Error('Invalid collector page');
     page = url.href;
   }
   if (metadata.status === 'no-data') findings = [];
@@ -49,7 +52,7 @@ export function planAudit({ metadata, findings, issues }) {
     explanation: finding.explanation,
     existing: null,
   })).sort((a, b) => a.auditId.localeCompare(b.auditId));
-  for (const finding of planned) finding.existing = uniqueIssue(issues, finding.marker);
+  for (const finding of planned) finding.existing = uniqueIssue(issues, finding.marker, { includeAdoptions: true });
   const journal = uniqueIssue(issues, journalMarker);
   const error = metadata.status === 'no-data' ? metadata.error ?? 'Collection did not produce validated data' : null;
   const fingerprint = hash(canonical({ mode: metadata.mode, page, status: metadata.status, error,
@@ -65,7 +68,7 @@ export function planAudit({ metadata, findings, issues }) {
 }
 
 // REST, not search: no search-index delay, state/limit truncation or capped search results.
-export async function readIssueHistory(repo, gh) {
+export async function readIssueHistory(repo, gh, { includeAdoptions = false } = {}) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid repository');
   const readPages = async endpoint => {
     const pages = JSON.parse(await gh(['api', '--paginate', '--slurp', endpoint]));
@@ -79,6 +82,17 @@ export async function readIssueHistory(repo, gh) {
   if (issues.some(issue => !Number.isSafeInteger(issue.number) || issue.number < 1)) throw new Error('Unexpected GitHub issue number');
   for (const journal of issues.filter(issue => contains(issue.body, journalMarker))) {
     journal.comments = await readPages(`repos/${repo}/issues/${journal.number}/comments?per_page=100`);
+  }
+  if (includeAdoptions) {
+    const issuesByApiUrl = new Map(issues.map(issue =>
+      [`https://api.github.com/repos/${repo.toLowerCase()}/issues/${issue.number}`, issue]));
+    for (const comment of await readPages(`repos/${repo}/issues/comments?per_page=100`)) {
+      if (comment.user?.id !== githubActionsBotId || comment.user?.type !== 'Bot' ||
+          comment.performed_via_github_app?.slug !== 'github-actions') continue;
+      const issue = issuesByApiUrl.get(comment.issue_url?.toLowerCase());
+      const marker = comment.body?.split(/\r?\n/, 1)[0];
+      if (issue && findingMarkerLine.test(marker)) (issue.adoptedMarkers ??= []).push(marker);
+    }
   }
   return issues;
 }
@@ -135,8 +149,9 @@ const homepageMention = /\b(?:home\s?page|main page|root page)\b|главн\p{L}
 const issueUrls = /(^|[\s(<`"'])(https?:\/\/\S+)/gi;
 const missingBefore = /(?:\b(?:missing|empty|absent|no|blank|without|lacks?|does not have)\b(?:\s+(?:a|an|the))?|(?<!\p{L})(?:нет|без|пуст\p{L}*|отсутств\p{L}*))\s+`?$/iu;
 const missingAfter = /^`?\s+(?:(?:is|are|was)\s+)?(?:\b(?:missing|empty|absent|blank)\b|пуст\p{L}*|отсутств\p{L}*)/iu;
+const deniesDefect = /\b(?:no|not)\s+(?:a\s+)?(?:missing|empty|absent|blank|low|poor|insufficient)\b/i;
 const issueSymptoms = {
-  'document-title': /<title\s*>|\b(?:document|page|(?:browser )?tab) title\b|заголов\p{L}*\s+вкладк\p{L}*/giu,
+  'document-title': /<title\s*>|\b(?:document|page|(?:browser )?tab) title\b|заголов\p{L}*\s+(?:вкладк|документ)\p{L}*/giu,
   'html-has-lang': /\b(?:html lang|lang attribute)\b|атрибут\p{L}*\s+`?lang\b/giu,
   'meta-description': /\bmeta description\b|<meta\b[^>]*\bname=["']description["']|метаописани\p{L}*/giu,
   'image-alt': /\b(?:image alt|alt (?:text|attribute))\b|альтернативн\p{L}*\s+текст\p{L}*/giu,
@@ -153,9 +168,9 @@ function describesSymptom(line, auditId) {
     missingAfter.test(line.slice(index + symptom.length)));
 }
 
-function isEquivalentCandidate(issue, plan, finding) {
+function candidateDescription(issue, plan) {
   const text = `${issue.title}\n${issue.body}`;
-  if (plan.mode !== 'live' || /educational|<!--\s*lighthouse-/i.test(text)) return false;
+  if (plan.mode !== 'live' || issue.adoptedMarkers?.length || /educational|<!--\s*lighthouse-/i.test(text)) return null;
 
   // Parse complete URL tokens before comparing canonical hrefs. An explicit
   // subpage on this application contradicts a semantic homepage nomination.
@@ -166,12 +181,21 @@ function isEquivalentCandidate(issue, plan, finding) {
     const closer = closingDelimiters[opener];
     const url = URL.parse(closer && token.endsWith(closer) ? token.slice(0, -1) : token);
     if (url?.href === plan.page) mentionsPage = true;
-    else if (url?.hostname === hostname) return false;
+    else if (url?.hostname === hostname) return null;
   }
   const description = text.replace(issueUrls, '$1');
-  if (!mentionsPage && !homepageMention.test(description)) return false;
-  const identifiers = description.match(/[\p{L}\p{M}\p{N}_-]+/gu);
-  return identifiers?.includes(finding.auditId) || description.split(/\r?\n/).some(line => describesSymptom(line, finding.auditId));
+  if (/(?:^|[\s(`"'])\/[\w-]/.test(description)) return null;
+  return mentionsPage || homepageMention.test(description) ? description : null;
+}
+
+function corroboratesNomination(issue, plan, finding) {
+  const description = candidateDescription(issue, plan);
+  if (!description) return false;
+  return description.split(/[;\r\n]/).some(clause => {
+    if (deniesDefect.test(clause)) return false;
+    const identifiers = clause.match(/[\p{L}\p{M}\p{N}_-]+/gu);
+    return identifiers?.includes(finding.auditId) || describesSymptom(clause, finding.auditId);
+  });
 }
 
 function readAnalysis(analysis, plan, issues) {
@@ -201,7 +225,7 @@ function readAnalysis(analysis, plan, issues) {
     if (!finding.existing && entry.existingIssueNumber != null) {
       const candidate = issues.find(issue => issue.number === entry.existingIssueNumber);
       // An uncorroborated nomination cannot veto publishing a selected finding.
-      if (candidate && isEquivalentCandidate(candidate, plan, finding) && !claimedIssues.has(candidate.number)) {
+      if (candidate && corroboratesNomination(candidate, plan, finding) && !claimedIssues.has(candidate.number)) {
         equivalent = candidate;
         claimedIssues.add(candidate.number);
       } else {
@@ -216,8 +240,9 @@ function readAnalysis(analysis, plan, issues) {
 
 async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
   if (!runUrl || !artifact) throw new Error('A workflow run link and artifact name are required');
-  const issuesEndpoint = `repos/${repo}/issues`;
   const createIssue = async (title, body) => publicationUrl(await gh(['issue', 'create', '--repo', repo, '--title', title, '--body', body]), repo);
+  const commentOnIssue = async (number, body) => publicationUrl(
+    await gh(['issue', 'comment', String(number), '--repo', repo, '--body', body]), repo, { number, comment: true });
 
   const educational = plan.mode === 'fixture';
   const fixtureNotice = educational ? '\n\nEDUCATIONAL synthetic input; not a confirmed application defect.' : '';
@@ -230,9 +255,8 @@ async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
     let disposition = 'Existing task';
     if (!issueUrl && finding.equivalent) {
       const issue = finding.equivalent;
-      const body = issue.body ? `${issue.body}\n\n${finding.marker}` : finding.marker;
-      const adopted = JSON.parse(await gh(['api', '--method', 'PATCH', `${issuesEndpoint}/${issue.number}`, '-f', `body=${body}`]));
-      issueUrl = publicationUrl(adopted.html_url, repo, { number: issue.number });
+      issueUrl = publicationUrl(issue.html_url, repo, { number: issue.number });
+      await commentOnIssue(issue.number, `${finding.marker}\n\nThe scheduled Lighthouse audit linked this existing task to \`${finding.auditId}\` on ${plan.page}. [Workflow run](${runUrl}).`);
     } else if (!issueUrl) {
       disposition = 'New finding';
       const title = `${educational ? '[EDUCATIONAL]' : '[Lighthouse]'} ${finding.title}`;
@@ -250,8 +274,7 @@ async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
     'no-data': `Collection did not yield validated evidence; this run cannot assess or confirm fixes.\n\nReason:\n${error}`,
   };
   const body = `${plan.resultMarker}\n\nResult: **${plan.status}**\n\n${conclusions[plan.status]}\n\n${analysis.summary}\n\n${context}`;
-  if (plan.journal) publicationUrl(await gh(['issue', 'comment', String(plan.journal.number), '--repo', repo, '--body', body]),
-    repo, { number: plan.journal.number, comment: true });
+  if (plan.journal) await commentOnIssue(plan.journal.number, body);
   else await createIssue('Scheduled Lighthouse audit journal', `${plan.journalMarker}\n\n${body}`);
 }
 
@@ -263,12 +286,13 @@ export async function runAuditAgent({ phase, outputDir, repo, mode, gh, summaryP
     if (phase === 'prepare') return planAudit({ ...input, issues: [] });
     if (input.metadata.status === 'no-data' && ['search', 'publish'].includes(phase)) throw new Error('No validated audit evidence');
     if (phase === 'no-data' && input.metadata.status !== 'no-data') throw new Error('No-data fallback requires a failed collection');
-    const issues = await readIssueHistory(repo, gh);
+    const issues = await readIssueHistory(repo, gh, { includeAdoptions: mode === 'live' && input.findings.length > 0 });
     const plan = planAudit({ ...input, issues });
     if (phase === 'search') {
-      const issueHistory = issues
-        .filter(issue => plan.findings.some(finding => !finding.existing && isEquivalentCandidate(issue, plan, finding)))
-        .map(({ number, title, body, state }) => ({ number, title, body, state }));
+      // Search offers plausible homepage issues for semantic review. Only publication checks the nominated symptom.
+      const issueHistory = plan.findings.some(finding => !finding.existing) ? issues
+        .filter(issue => candidateDescription(issue, plan))
+        .map(({ number, title, body, state }) => ({ number, title, body, state })) : [];
       const search = { mode: plan.mode, page: plan.page, status: plan.status, issueHistory,
         findings: plan.findings.map(({ auditId, existing }) => ({ auditId, existing: existing?.number ?? null })) };
       await writeFile(join(outputDir, 'agent-plan.json'), redact(JSON.stringify(search, null, 2)));
@@ -316,7 +340,7 @@ export function auditOptions(env) {
         return (await promisify(execFile)('gh', args, { env: { ...ghEnv, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
           timeout: 30_000, maxBuffer: 32 * 1024 * 1024 })).stdout;
       } catch {
-        throw new Error(`GitHub CLI failed during ${args[0] === 'issue' ? args[1] : args.includes('PATCH') ? 'marker adoption' : 'history lookup'}`);
+        throw new Error(`GitHub CLI failed during ${args[0] === 'issue' ? args[1] : 'history lookup'}`);
       }
     },
   };

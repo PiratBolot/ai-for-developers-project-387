@@ -49,9 +49,9 @@ node scripts/audit-collector.mjs
 ```
 
 Live CLI is intended for the Linux Actions runner with Lighthouse on PATH and Chrome
-installed; use `APP_URL` and `AUDIT_MODE=live`. No deployed audit or GitHub workflow run
-is claimed by these local tests. Publishing to main, setting repository variables and
-running the workflow from main remain separate owner-approved steps (#28).
+installed; use `APP_URL` and `AUDIT_MODE=live`. See the
+[README run links](../README.md#регулярный-lighthouse-аудит) for the separately approved
+GitHub Actions runs from `main` (#28).
 
 ## Collector report contract (schemaVersion: 1)
 
@@ -112,13 +112,15 @@ summary and one structured analysis per selected audit. The tool refreshes histo
 validates the analysis, preserves `analysis.json` and `analysis.md`, then invokes
 `gh issue create` for new findings and the first journal entry, or `gh issue comment`
 for changed journal results. A valid empty audit also needs this tool call to record its
-outcome. Closed issues are reused without reopening them. OpenCode can nominate a
-markerless live task from the search results. The guard requires a normalized
-homepage URL or an explicit homepage reference, together with the exact audit ID or a
-specific matching symptom. A different URL on the same application host rules out
-adoption. An uncorroborated nomination is recorded in `analysis.md` and does not block the
-new finding. A corroborated nomination gets a body-only marker append via a fixed
-`gh api` call; this does not edit the existing issue's prose. Fixture
+outcome. Closed issues are reused without reopening them. For unmatched live findings,
+search offers markerless homepage issues without requiring a symptom keyword match.
+OpenCode can nominate one when the issue describes the same defect. Publication rereads
+history and requires a normalized homepage URL or an explicit homepage reference,
+together with the exact audit ID or a specific matching symptom. An explicitly different
+page on the application host, a relative subpage, or wording that denies the symptom
+can rule out adoption. An uncorroborated nomination is recorded in `analysis.md` and does
+not block the new finding. A corroborated nomination gets one audit marker comment from
+the Actions bot; the existing issue body remains intact. Fixture
 titles start `[EDUCATIONAL]` and explicitly disclose that the evidence is synthetic.
 Evidence, page, proposed action, source filename, artifact name and run link are stored
 in issue text, where they remain accessible after the artifact expires.
@@ -130,11 +132,15 @@ The same report and identity rules apply in both agent tools and in verification
   unreadable JSON source, invalid contract or mode mismatch becomes explicit no-data.
   The collector owns full Lighthouse validation; the guard trusts its validated contract.
 - Reads issues via `gh api --paginate --slurp` with `state=all`, excludes PRs and loads
-  **all** journal comment pages. There is no title search limit or search-index dependency.
-  A GitHub/JSON read failure aborts publication, never means an empty history.
+  **all** journal comment pages. When live findings need checking, it also reads the
+  repository issue-comment pages to find adoption markers even if a task has since been
+  renamed or closed. There is no title search limit or search-index dependency. A
+  GitHub/JSON read failure aborts publication, never means an empty history.
 - Uses audit-level identities (one issue per audit, not unstable DOM element):
   `<!-- lighthouse-finding:v1:<mode>:<SHA256(JSON-encoded normalized page URL)>:<audit ID> -->`.
-  Mode is `live` or `fixture`. Markers must occupy their own line in the issue body.
+  Mode is `live` or `fixture`. Existing standalone body markers still count. Adoption
+  comments must start with the exact marker and come from the GitHub Actions bot and app;
+  pasting the marker in a human comment does not count.
   Titles, scores, run IDs and timestamps cannot change an identity. Multiple matching
   issues or duplicate journal results require manual reconciliation; the guard never
   guesses which one to use or deletes existing entries.
@@ -161,19 +167,21 @@ all expected finding markers and the durable journal result marker, writes `publ
 and links the existing result in the Actions summary. A missing publication is an error,
 even when the OpenCode CLI returns success. Verification exits 2 for no-data
 **even when its diagnostic journal entry was successfully published**. No-data never
-removes findings or confirms a fix. The separate workflow fallback only runs for `no-data`,
-including when OpenCode is unavailable; it writes diagnostic journal entries without
-the CLI, provider key or `analysis.json`. When collection succeeded but the model is
-unavailable, the job fails analysis and preserves the evidence. A GitHub outage can
-prevent a journal entry; available source data, analysis, and local failure diagnostics
-are still uploaded.
+removes findings or confirms a fix. If validation returns `no-data`, there is no evidence
+for OpenCode to analyze. In this exceptional path, the workflow skips CLI setup and model
+analysis. A deterministic fallback uses `GITHUB_TOKEN` to record or reuse only the
+diagnostic journal entry and writes `analysis.md` from the validation error. It does not
+create finding issues and needs no provider key or `analysis.json`. When collection
+succeeded but the model is unavailable, the job fails analysis and preserves the evidence.
+A GitHub outage can prevent a journal entry; available source data, analysis, and local
+failure diagnostics are still uploaded.
 
 Other artifact files: `agent-plan.json` (search result), `verified-plan.json`
 (post-publication history), and `agent.log` (CLI output filtered for the agent step's
 credential values). Debug logs, credential configuration and raw `gh` error output
 are not uploaded. The artifact is limited to `.audit-results/`.
 
-## Checks and #28 handoff
+## Checks and #28 evidence
 
 `mise run audit:test` runs collector and publication tests using only
 Node built-ins and temporary directories. Tests cover stable IDs despite title/time/URL
@@ -185,13 +193,12 @@ with mocked `gh`, checking that repeated fixture runs make only one finding and 
 write. Set `AUDIT_OPENCODE_TEST_CLI` to an absolute path to OpenCode 2.6.4 when running
 `mise run audit:test` to also exercise actual CLI tool dispatch with a local mock provider
 and mocked GitHub history. `mise run workflows:lint` checks the Actions configuration;
-shellcheck coverage depends on shellcheck being installed. Real provider and GitHub
-publication remain part of #28.
+shellcheck coverage depends on shellcheck being installed.
 
-For #28, after separately authorized publication to main and repository configuration:
-run fixture twice, compare finding/journal issue and comment counts and follow the reused
-summary URL; run live and inspect JSON/HTML, analysis, durable proof and token behavior;
-exercise valid-no-findings and no-data without claiming either happened during local tests.
-Record real run/issue links in README and collect the owner's personal conclusions.
-No live dispatch, repository setting changes, push, PR, main merge or ticket closure is
-part of the local #27 implementation.
+The workflow was enabled and exercised from `main` (`d50910c`) for #28: the approved live
+run created a real finding and journal, the first fixture run created the educational issue,
+and the repeat reused the same issue and journal result without another comment. The
+[README](../README.md#регулярный-lighthouse-аудит) records the run, artifact and issue
+links and the owner's conclusions. `valid-no-findings`, `no-data`, and the markerless
+adoption changes described here are covered by local tests; those three runs did not
+exercise these paths.
