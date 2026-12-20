@@ -1,9 +1,10 @@
 // Экран записи гостя по прототипу #21: список Типов встреч → после выбора
 // карточка типа слева, справа лента из 14 дней Окна записи (ADR-0004) →
-// Слоты → форма Данных гостя → результат. Время показано только в Поясе
-// календаря; пояс браузера не используется.
+// Слоты → форма Данных гостя → результат. Слоты, Окно записи и день в ленте —
+// в Поясе календаря (ADR-0004); Гостю время показано в Поясе гостя (ADR-0009):
+// по умолчанию пояс браузера, а без него — Пояс календаря.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
@@ -13,8 +14,9 @@ import {
   listSlots,
   type MeetingDto,
   type MeetingTypeDto,
+  type SlotsDto,
 } from "@/lib/api";
-import { bookingWindow, timeZoneLabel } from "@/lib/time";
+import { bookingWindow, defaultGuestZone, readBrowserTimeZone, timeZoneLabel } from "@/lib/time";
 import { fieldErrorsToRecord, validateGuestInput } from "@/lib/validation";
 import { DayStrip, type DayStripDay } from "@/components/book/DayStrip";
 import {
@@ -24,10 +26,15 @@ import {
 } from "@/components/book/GuestForm";
 import { MeetingTypeList } from "@/components/book/MeetingTypeList";
 import { ResultPanel } from "@/components/book/ResultPanel";
-import { SlotPicker, type SlotAlertKind } from "@/components/book/SlotPicker";
+import { SlotPicker, type SlotAlertKind, type SlotOption } from "@/components/book/SlotPicker";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 type TypesState = { status: "loading" } | { status: "ready"; types: MeetingTypeDto[] };
+
+/** Слоты дня: старт Пояса календаря в паре с тем же моментом времени (`startsAt`). */
+function toSlotOptions(response: SlotsDto): SlotOption[] {
+  return response.starts.map((start, index) => ({ start, startsAt: response.startsAt[index] }));
+}
 
 export function BookPage() {
   const [typesState, setTypesState] = useState<TypesState>({ status: "loading" });
@@ -36,7 +43,7 @@ export function BookPage() {
   const [selectedType, setSelectedType] = useState<MeetingTypeDto | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
-  const [slotsByDate, setSlotsByDate] = useState<Record<string, string[]>>({});
+  const [slotsByDate, setSlotsByDate] = useState<Record<string, SlotOption[]>>({});
   const [daysLoading, setDaysLoading] = useState(false);
   const [guestValues, setGuestValues] = useState<GuestFormValues>({
     name: "",
@@ -47,6 +54,7 @@ export function BookPage() {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<MeetingDto | null>(null);
   const [alert, setAlert] = useState<SlotAlertKind | null>(null);
+  const browserZone = useMemo(() => readBrowserTimeZone(), []);
   const refreshSeq = useRef(0);
   const slotZoneRef = useRef<HTMLDivElement>(null);
 
@@ -82,9 +90,9 @@ export function BookPage() {
     if (seq !== refreshSeq.current) {
       return;
     }
-    const byDate: Record<string, string[]> = {};
+    const byDate: Record<string, SlotOption[]> = {};
     for (const response of responses) {
-      byDate[response.date] = response.starts;
+      byDate[response.date] = toSlotOptions(response);
     }
     setSlotsByDate(byDate);
     setDaysLoading(false);
@@ -127,7 +135,7 @@ export function BookPage() {
     if (selectedType !== null) {
       listSlots(selectedType.id, date)
         .then((response) => {
-          setSlotsByDate((prev) => ({ ...prev, [response.date]: response.starts }));
+          setSlotsByDate((prev) => ({ ...prev, [response.date]: toSlotOptions(response) }));
         })
         .catch(() => {
           // Снапшот остаётся прежним — истина на POST /meetings
@@ -177,7 +185,7 @@ export function BookPage() {
         setAlert(error.status === 409 ? "conflict" : "past");
         setSelectedSlot(null);
         const response = await listSlots(selectedType.id, selectedDate);
-        setSlotsByDate((prev) => ({ ...prev, [response.date]: response.starts }));
+        setSlotsByDate((prev) => ({ ...prev, [response.date]: toSlotOptions(response) }));
         slotZoneRef.current?.focus();
       } else if (error.status === 400 && error.errors !== undefined) {
         setFieldErrors(fieldErrorsToRecord<keyof GuestFieldErrors>(error.errors, "guest."));
@@ -198,7 +206,8 @@ export function BookPage() {
     }
   };
 
-  const tzLabel = calendarZone === null ? null : timeZoneLabel(calendarZone);
+  const guestZone = calendarZone === null ? null : defaultGuestZone(browserZone, calendarZone);
+  const guestTzLabel = guestZone === null ? null : timeZoneLabel(guestZone);
   const windowDays: DayStripDay[] =
     calendarZone === null
       ? []
@@ -215,7 +224,6 @@ export function BookPage() {
         <p className="max-w-xl text-muted-foreground">
           Выберите Тип встречи, день из Окна записи и свободный Слот — Запись создаётся без
           регистрации.
-          {tzLabel !== null && <> Время — в Поясе календаря: {tzLabel}.</>}
         </p>
       </div>
 
@@ -254,7 +262,9 @@ export function BookPage() {
             </CardHeader>
             <CardContent className="grid gap-1 text-sm">
               <p>Длительность: {selectedType.durationMinutes} мин</p>
-              {tzLabel !== null && <p className="text-muted-foreground">Время — {tzLabel}</p>}
+              {guestTzLabel !== null && (
+                <p className="text-muted-foreground">Время — {guestTzLabel}</p>
+              )}
             </CardContent>
           </Card>
           <div className="flex flex-col gap-6">
@@ -267,20 +277,22 @@ export function BookPage() {
                 onSelect={handleSelectDate}
               />
             </div>
-            {selectedDate !== null && (
+            {selectedDate !== null && calendarZone !== null && guestZone !== null && (
               <div
                 ref={slotZoneRef}
                 tabIndex={-1}
                 className="flex flex-col gap-2 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 <h2 className="font-heading text-lg font-medium">Выберите время</h2>
-                {tzLabel !== null && (
-                  <p className="text-sm text-muted-foreground">
-                    Пояс календаря: {tzLabel} — время показано в Поясе календаря.
-                  </p>
-                )}
+                <p className="text-sm text-muted-foreground">
+                  {guestZone === calendarZone
+                    ? `Пояс календаря: ${timeZoneLabel(calendarZone)} — время показано в Поясе календаря.`
+                    : `Время показано в вашем поясе: ${timeZoneLabel(guestZone)}. Пояс календаря: ${timeZoneLabel(calendarZone)}.`}
+                </p>
                 <SlotPicker
-                  starts={slotsByDate[selectedDate] ?? []}
+                  slots={slotsByDate[selectedDate] ?? []}
+                  date={selectedDate}
+                  guestZone={guestZone}
                   selected={selectedSlot}
                   alert={alert}
                   onSelect={handleSelectSlot}
