@@ -37,3 +37,6 @@ coverage/
 # Schemathesis (api:contract): кэш примеров и crash-файлы
 .schemathesis/
 .hypothesis/
+
+# Scheduled Lighthouse collector: raw reports and future agent output
+.audit-results/

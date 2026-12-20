@@ -1,0 +1,65 @@
+name: scheduled-lighthouse-audit
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'live: deployed homepage; fixture: EDUCATIONAL input, not application evidence'
+        required: true
+        default: live
+        type: choice
+        options: [live, fixture]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-lighthouse-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AUDIT_MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode || 'live' }}
+      APP_URL: ${{ vars.APP_URL }}
+      AUDIT_OUTPUT_DIR: .audit-results
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Leave diagnostics even if tool installation fails before collection starts.
+      - name: Initialize diagnostic artifact
+        shell: bash
+        run: |
+          mkdir -p .audit-results
+          printf 'Collection not started; inspect setup steps in this run.\n' > .audit-results/setup.txt
+          printf '%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> .audit-results/setup.txt
+          printf 'Revision: %s; mode: %s\n' "$GITHUB_SHA" "$AUDIT_MODE" >> .audit-results/setup.txt
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        timeout-minutes: 5
+        with:
+          install_args: node pnpm npm:lighthouse
+
+      - name: Record runner browser version
+        if: env.AUDIT_MODE == 'live'
+        run: google-chrome --version > .audit-results/browser-version.txt
+
+      - name: Collect read-only homepage audit
+        timeout-minutes: 10
+        run: node scripts/audit-collector.mjs
+
+      # #27 adds agent analysis here; it must not reinterpret a failed collection as no findings.
+      - name: Upload available reports and diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lighthouse-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .audit-results/
+          if-no-files-found: error
+          retention-days: 30

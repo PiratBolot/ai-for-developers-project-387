@@ -4,6 +4,7 @@ experimental = true
 [tools]
 java = "25"
 node = "26"
+"npm:lighthouse" = "13.0.1"
 pnpm = "10.24.0"
 hk = "1.48.0"
 "aqua:hadolint/hadolint" = "2.13.1"
@@ -33,6 +34,7 @@ depends = [
   "api:contract",
   "backend:verify",
   "frontend:test",
+  "audit:test",
   "e2e",
 ]
 
@@ -104,6 +106,10 @@ run = "pnpm syncpack:lint"
 [tasks."workflows:lint"]
 description = "GitHub Actions workflows"
 run = "pnpm workflows:lint"
+
+[tasks."audit:test"]
+description = "Scheduled Lighthouse collector contract and failure scenarios"
+run = "pnpm audit:test"
 
 [tasks."docker:lint"]
 description = "Hadolint для Dockerfile'ов (корневой и backend)"
