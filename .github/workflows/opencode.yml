@@ -1,4 +1,11 @@
 name: opencode
+run-name: >-
+  OpenCode #${{ github.event.issue.number || github.event.pull_request.number }} request=${{
+    github.event.comment.user.type != 'Bot' &&
+    ((vars.AGENT_USERS == '' && github.event.comment.user.login == github.repository_owner) ||
+     contains(fromJSON(vars.AGENT_USERS || '[]'), github.event.comment.user.login)) &&
+    (contains(github.event.comment.body, ' /oc') || startsWith(github.event.comment.body, '/oc') ||
+     contains(github.event.comment.body, ' /opencode') || startsWith(github.event.comment.body, '/opencode')) }}
 
 # Агент отвечает на команды /oc и /opencode в issue и pull request.
 # Запускают его только владелец репозитория (если переменная AGENT_USERS не
@@ -18,8 +25,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  opencode:
-    name: Run /oc command
+  budget:
+    name: Check PR attempt budget
     if: >-
       ${{ github.event.comment.user.type != 'Bot' &&
           ((vars.AGENT_USERS == '' && github.event.comment.user.login == github.repository_owner) ||
@@ -29,7 +36,68 @@ jobs:
            contains(github.event.comment.body, ' /opencode') ||
            startsWith(github.event.comment.body, '/opencode')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    outputs:
+      allowed: ${{ steps.gate.outputs.allowed }}
+      reason: ${{ steps.gate.outputs.reason }}
+      sha: ${{ steps.gate.outputs.sha }}
+      attempt: ${{ steps.gate.outputs.attempt }}
+    steps:
+      - name: Count reserved attempts
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          issue=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER")
+          if [ "$(jq -r '.pull_request.url // empty' <<< "$issue")" = '' ]; then
+            echo 'allowed=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
+          echo "sha=$(jq -r '.head.sha' <<< "$pr")" >> "$GITHUB_OUTPUT"
+          if [ "$(jq -r '.head.repo.full_name' <<< "$pr")" != "$GITHUB_REPOSITORY" ]; then
+            echo 'reason=fork_refused' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # История принадлежит Actions, а не агенту. Пагинация обязательна.
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/opencode.yml/runs?per_page=100" \
+            > "$RUNNER_TEMP/runs.json"
+          title="OpenCode #$NUMBER request=true"
+          count=$(jq --arg title "$title" \
+            '[.[].workflow_runs[] | select(.display_title == $title) | .run_attempt] | add // 0' \
+            "$RUNNER_TEMP/runs.json")
+          # При неполной истории текущего запуска отказываем, а не обходим лимит.
+          jq -e --arg id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            'any(.[].workflow_runs[]; (.id | tostring) == $id and .run_attempt == $attempt)' \
+            "$RUNNER_TEMP/runs.json" > /dev/null
+          echo "Reserved PR attempts: $count / 3" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$count" -le 3 ]; then
+            echo 'allowed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'reason=limit_exhausted' >> "$GITHUB_OUTPUT"
+          fi
+
+  opencode:
+    name: Run /oc command
+    needs: budget
+    # Re-run failed jobs не должен повторно использовать допуск прежней попытки.
+    if: >-
+      ${{ needs.budget.outputs.allowed == 'true' &&
+          needs.budget.outputs.attempt == github.run_attempt }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      reason: ${{ steps.agent.outputs.reason }}
     permissions:
       contents: read # checkout репозитория и PR-ветки агентом
       issues: write # комментарии агента в issue/PR
@@ -141,6 +209,7 @@ jobs:
           git config --global user.email "opencode-agent@users.noreply.github.com"
 
       - name: Run OpenCode
+        id: agent
         if: ${{ steps.origin.outputs.same_repo == 'true' }}
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -157,6 +226,8 @@ jobs:
           OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}'
         run: |
           set -euo pipefail
+          echo 'reason=infra' >> "$GITHUB_OUTPUT"
+          test -n "$OPENCODE_API_KEY"
           test "$(opencode --version)" = "opencode v${OPENCODE_VERSION}"
           {
             printf 'You are the coding agent of the repository %s, started by GitHub Actions.\n' "$GITHUB_REPOSITORY"
@@ -177,6 +248,55 @@ jobs:
             printf 'Use the default GH_TOKEN for the comment; AGENT_GITHUB_TOKEN is only for gh pr create.\n'
             printf 'Comment:\n%s\n' "$COMMENT_BODY"
           } > "$RUNNER_TEMP/prompt.txt"
+          set +e
           timeout -k 10s 600s opencode run --standalone --auto --archived \
             --model "$OPENCODE_MODEL" \
             < "$RUNNER_TEMP/prompt.txt"
+          code=$?
+          case "$code" in
+            0) reason=success ;;
+            124|137) reason='timeout' ;;
+            *) reason=agent_failed ;;
+          esac
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          exit "$code"
+
+  report:
+    name: Report agent outcome
+    needs: [budget, opencode]
+    if: >-
+      ${{ always() && needs.budget.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Publish outcome without model
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          GATE_REASON: ${{ needs.budget.outputs.reason }}
+          AGENT_REASON: ${{ needs.opencode.outputs.reason }}
+          AGENT_RESULT: ${{ needs.opencode.result }}
+          SHA: ${{ needs.budget.outputs.sha }}
+        run: |
+          set -euo pipefail
+          reason=${GATE_REASON:-${AGENT_REASON:-infra}}
+          if [ "$AGENT_RESULT" = timed_out ]; then
+            reason='timeout'
+          elif [ "$AGENT_RESULT" = cancelled ]; then
+            reason=agent_failed
+          fi
+          if [ "$reason" = success ]; then
+            exit 0
+          fi
+          # Снимок актуального SHA после остановки агента; при сбое API остаётся SHA допуска.
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.head.sha' 2>/dev/null) || latest=''
+          sha=${latest:-${SHA:-unknown}}
+          printf "OpenCode: **нужен человек**.\n\nПричина: \`%s\`.\nПоследний head SHA: \`%s\`.\n[Логи](%s/%s/actions/runs/%s/attempts/%s).\n\nНеопределённую причину проверьте по логам; автоматического повтора нет.\n" \
+            "$reason" "$sha" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            > "$RUNNER_TEMP/outcome.md"
+          gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/outcome.md"
