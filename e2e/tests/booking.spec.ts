@@ -135,6 +135,10 @@ function dayChipWithSlots(page: Page, date: string): Locator {
   });
 }
 
+// Пояс браузера совпадает с Поясом календаря из seed (Europe/Moscow): основной
+// сценарий идёт без второго пояса, а не по поясу машины (ADR-0009)
+test.use({ timezoneId: "Europe/Moscow" });
+
 test("Гость записывается на встречу — она появляется в Предстоящих у Владельца", async ({
   page,
 }) => {
