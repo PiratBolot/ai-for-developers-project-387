@@ -1,4 +1,4 @@
-// Сквозной браузерный E2E (тикет #30, ADR-0008): один happy-path на реальном
+// Сквозные браузерные E2E (тикеты #30 и #14, ADR-0008/0009): два happy-path на реальном
 // стеке — Postgres + backend + собранный vite preview (стек поднимает
 // scripts/e2e.mjs). Подготовка — прямые API-запросы: создаём Тип встречи,
 // Доступность уже предзаполнена (Пн–Пт 09:00–17:00, Europe/Moscow).
@@ -7,7 +7,8 @@
 // Второй сценарий (тикет #14, ADR-0009): Гость из другого пояса — слоты в поясе
 // браузера, смена пояса в селекторе, подтверждение в двух поясах.
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./fixtures/booking.js";
 
 /** Backend для прямых запросов подготовки (прописывает scripts/e2e.mjs). */
 const apiBase = process.env.E2E_API_URL ?? "http://127.0.0.1:8080/api/calendar";
@@ -59,12 +60,12 @@ function minutesToHhmm(total: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
-/** «Europe/Moscow (UTC+3)» — метка Пояса календаря на экране. */
-function timeZoneLabel(timeZone: string, now: number): string {
+/** «Europe/Moscow (UTC+3)» — метка пояса на указанный момент. */
+function timeZoneLabel(timeZone: string, moment: number): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
     timeZoneName: "longOffset",
-  }).formatToParts(now);
+  }).formatToParts(moment);
   const raw = parts.find((part) => part.type === "timeZoneName")?.value ?? "GMT";
   const match = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(raw);
   if (!match) {
@@ -127,7 +128,9 @@ function pickTargetDate(timeZone: string, now: number): string {
  *  «пн, 8 дек. — есть Слоты» (frontend/src/components/book/DayStrip.tsx). */
 function dayChipWithSlots(page: Page, date: string): Locator {
   const utc = new Date(`${date}T00:00:00Z`);
-  const weekday = new Intl.DateTimeFormat("ru-RU", { weekday: "short", timeZone: "UTC" }).format(utc);
+  const weekday = new Intl.DateTimeFormat("ru-RU", { weekday: "short", timeZone: "UTC" }).format(
+    utc,
+  );
   const day = String(utc.getUTCDate());
   const month = new Intl.DateTimeFormat("ru-RU", { month: "short", timeZone: "UTC" }).format(utc);
   const label = `${weekday}, ${day} ${month}`;
@@ -158,6 +161,7 @@ test("Гость записывается на встречу — она поя�
     }),
   });
   expect(createResponse.status).toBe(201);
+  const { id: typeId } = (await createResponse.json()) as { id: string };
 
   const now = Date.now();
   const targetDate = pickTargetDate(timezone, now);
@@ -179,6 +183,12 @@ test("Гость записывается на встречу — она поя�
   const endTime = minutesToHhmm(
     Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3)) + DURATION_MINUTES,
   );
+  const slotsResponse = await fetch(
+    `${apiBase}/public/v1/meeting-types/${typeId}/slots?date=${targetDate}`,
+  );
+  expect(slotsResponse.status).toBe(200);
+  const slots = (await slotsResponse.json()) as { starts: string[]; startsAt: string[] };
+  const meetingMoment = Date.parse(slots.startsAt[slots.starts.indexOf(startTime)]);
   await slot.click();
 
   // ——— Гость: Данные гостя и подтверждение Записи ———
@@ -194,7 +204,7 @@ test("Гость записывается на встречу — она поя�
   await expect(resultPanel.getByText(TYPE_NAME)).toBeVisible();
   await expect(resultPanel.getByText(flexible(formatDateLong(targetDate)))).toBeVisible();
   await expect(resultPanel.getByText(`${startTime}–${endTime}`)).toBeVisible();
-  await expect(resultPanel.getByText(timeZoneLabel(timezone, now))).toBeVisible();
+  await expect(resultPanel.getByText(timeZoneLabel(timezone, meetingMoment))).toBeVisible();
   await expect(resultPanel.getByText(GUEST_NAME)).toBeVisible();
 
   // ——— Владелец: Встреча в Предстоящих — тип, дата/время, Данные гостя ———
@@ -229,18 +239,22 @@ test.describe("Гость из другого часового пояса", () =
   // Пояс браузера задан явно — прогон не зависит от пояса машины
   test.use({ timezoneId: BROWSER_ZONE });
 
-  test("видит слоты в поясе браузера, выбирает другой пояс и записывается", async ({ page }) => {
+  test("видит слоты в поясе браузера, выбирает другой пояс и записывается", async ({
+    page,
+    bookingNow,
+    bookingFetch,
+  }) => {
     const typeName = "Встреча из другого пояса";
     const guestName = "Гость из другого пояса";
 
     // ——— Подготовка: Пояс календаря и Тип встречи прямыми API-запросами ———
-    const availabilityResponse = await fetch(`${apiBase}/public/v1/availability`);
+    const availabilityResponse = await bookingFetch(`${apiBase}/public/v1/availability`);
     expect(availabilityResponse.status).toBe(200);
     const { timezone } = (await availabilityResponse.json()) as { timezone: string };
     expect(timezone).not.toBe(BROWSER_ZONE);
     expect(timezone).not.toBe(CHOSEN_ZONE);
 
-    const createResponse = await fetch(`${apiBase}/public/v1/meeting-types`, {
+    const createResponse = await bookingFetch(`${apiBase}/public/v1/meeting-types`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -252,11 +266,11 @@ test.describe("Гость из другого часового пояса", () =
     expect(createResponse.status).toBe(201);
     const { id: typeId } = (await createResponse.json()) as { id: string };
 
-    const now = Date.now();
+    const now = bookingNow;
     const targetDate = pickTargetDate(timezone, now);
 
     // Ожидаемый первый Слот — из ответа API: старт «HH:MM» Пояса календаря и момент
-    const slotsResponse = await fetch(
+    const slotsResponse = await bookingFetch(
       `${apiBase}/public/v1/meeting-types/${typeId}/slots?date=${targetDate}`,
     );
     expect(slotsResponse.status).toBe(200);
@@ -268,6 +282,9 @@ test.describe("Гость из другого часового пояса", () =
     );
     const startsAt = new Date(slots.startsAt[0]);
     const endsAt = new Date(startsAt.getTime() + DURATION_MINUTES * 60_000);
+    // BookPage и TimeZonePicker подписывают пояса на момент первого показанного
+    // Слота, ResultPanel — на начало выбранной Встречи (здесь выбираем первый Слот).
+    const labelMoment = Date.parse(slots.startsAt[0]);
 
     // ——— Гость: Тип встречи и день Окна записи (лента — в днях Пояса календаря) ———
     await page.goto("/book");
@@ -277,26 +294,33 @@ test.describe("Гость из другого часового пояса", () =
     await dayChip.click();
 
     // ——— Слоты в поясе браузера и подсказка с обоими поясами ———
-    const calendarLabel = timeZoneLabel(timezone, now);
+    const calendarLabel = timeZoneLabel(timezone, labelMoment);
     await expect(
       page.getByText(
-        `Время показано в вашем поясе: ${timeZoneLabel(BROWSER_ZONE, now)}. Пояс календаря: ${calendarLabel}.`,
+        `Время показано в вашем поясе: ${timeZoneLabel(BROWSER_ZONE, labelMoment)}. Пояс календаря: ${calendarLabel}.`,
       ),
     ).toBeVisible();
     const browserTime = formatTimeInZone(startsAt, BROWSER_ZONE);
     expect(browserTime).not.toBe(calendarStart);
-    await expect(page.getByRole("button", { name: new RegExp(`^${browserTime}`) }).first()).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: new RegExp(`^${browserTime}`) }).first(),
+    ).toBeVisible();
 
     // ——— Смена пояса в селекторе: слоты пересчитываются на месте ———
     await page.getByRole("button", { name: "Сменить пояс" }).click();
     await page.getByRole("searchbox", { name: "Поиск пояса" }).fill("new york");
-    const chosenLabel = timeZoneLabel(CHOSEN_ZONE, now);
+    const chosenLabel = timeZoneLabel(CHOSEN_ZONE, labelMoment);
     await page.getByRole("button", { name: chosenLabel }).click();
     await expect(
-      page.getByText(`Время показано в вашем поясе: ${chosenLabel}. Пояс календаря: ${calendarLabel}.`),
+      page.getByText(
+        `Время показано в вашем поясе: ${chosenLabel}. Пояс календаря: ${calendarLabel}.`,
+      ),
     ).toBeVisible();
     const chosenTime = formatTimeInZone(startsAt, CHOSEN_ZONE);
-    await page.getByRole("button", { name: new RegExp(`^${chosenTime}`) }).first().click();
+    await page
+      .getByRole("button", { name: new RegExp(`^${chosenTime}`) })
+      .first()
+      .click();
 
     // ——— Запись ———
     await page.getByLabel("Имя").fill(guestName);
@@ -311,13 +335,15 @@ test.describe("Гость из другого часового пояса", () =
     await expect(resultPanel.getByText(exactly(formatDateLong(guestDate)))).toBeVisible();
     await expect(
       resultPanel.getByText(
-        `${chosenTime}–${formatTimeInZone(endsAt, CHOSEN_ZONE)} · ${chosenLabel}`,
+        `${chosenTime}–${formatTimeInZone(endsAt, CHOSEN_ZONE)} · ${timeZoneLabel(CHOSEN_ZONE, startsAt.getTime())}`,
       ),
     ).toBeVisible();
     await expect(resultPanel.getByText("В Поясе календаря")).toBeVisible();
     await expect(
       resultPanel.getByText(
-        flexible(`${formatDateLong(targetDate)}, ${calendarStart}–${calendarEnd} · ${calendarLabel}`),
+        flexible(
+          `${formatDateLong(targetDate)}, ${calendarStart}–${calendarEnd} · ${timeZoneLabel(timezone, startsAt.getTime())}`,
+        ),
       ),
     ).toBeVisible();
   });
