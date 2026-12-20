@@ -1,8 +1,8 @@
 # Scheduled Lighthouse audit (#26, #27)
 
 Part of [#25](https://github.com/PiratBolot/ai-for-developers-project-387/issues/25).
-Collection (#26) uses no model key or issue token. OpenCode analysis and automated
-publication (#27) follow collection, including failed collection.
+Collection (#26) uses no model key or issue token. OpenCode analyzes validated reports;
+publication (#27) also journals failed collection without calling OpenCode.
 
 ## Execution
 
@@ -10,11 +10,11 @@ publication (#27) follow collection, including failed collection.
 (`17 3 * * 1`) and `workflow_dispatch` with `live` (default) or `fixture`.
 Schedule always forces `live`, also at the collector CLI boundary. A single fixed concurrency
 group queues both modes without cancelling a running audit. The job has a 20-minute limit;
-mise setup and CLI installation are each limited to 2 minutes, collection to 10 and
-analysis/publication to 5. This leaves approximately a minute for checkout, other short
-steps and upload. Within analysis, preparation is bounded to 30 seconds, the agent to
-170 seconds, publication to 50 seconds, and verification to 25 seconds (each with up to
-5 seconds kill grace). Hard runner termination still cannot guarantee artifact upload.
+mise setup and CLI installation are each limited to 2 minutes, and collection to 10.
+Preparation is bounded to 30 seconds, the agent to 170 seconds, publication to 50 seconds,
+and verification to 25 seconds (each with up to 5 seconds kill grace). This leaves
+approximately a minute for checkout, other short steps and upload. Hard runner termination
+still cannot guarantee artifact upload.
 
 Configure repository variable `APP_URL` to the deployed application origin, initially
 `https://ai-for-developers-project-387-p4od.onrender.com`. Live requires an HTTP(S) origin:
@@ -92,7 +92,8 @@ are no data. Low category/performance scores alone must **not** create an issue.
 
 ## Analysis and publication
 
-The workflow installs the same checksum-verified OpenCode CLI and model as triage.
+The workflow shares the checksum-verified OpenCode CLI installer with triage and runs
+the same model.
 The full trusted instruction is `.github/prompts/audit.md`, passed on stdin to
 `opencode run`, separately from untrusted report/issue data. The audit agent cannot ask
 questions, run shell commands, or write outside its single JSON output. The job needs
@@ -100,12 +101,23 @@ questions, run shell commands, or write outside its single JSON output. The job 
 `GH_TOKEN=GITHUB_TOKEN` is passed to the workflow's `gh` commands. The OpenCode process
 does not receive `GH_TOKEN`. Issues created with this token do not trigger issue triage.
 
+The wording «агент через gh» in #25 is implemented through the workflow publisher:
+OpenCode supplies the decision and evidence, and only the publisher calls `gh` after
+validation. A literal tool call would require a separate credential-holding broker
+to keep the token out of the OpenCode process and limit each request to this audit's
+validated writes. The workflow keeps the current token boundary and independently
+verifies publication; a literal agent call remains an owner decision.
+
 OpenCode reads the validated status and relevant evidence, then authors `analysis.json`
 with the summary, finding titles, concrete evidence and proposed actions. The workflow
 validates that output, renders `analysis.md`, and publishes findings and the journal
-through `gh`. It reuses closed issues without reopening them. OpenCode can identify an
-equivalent markerless live task bearing the exact page and audit ID in the issue text;
-the publisher appends the marker while preserving the original body and title. Fixture
+through `gh issue create` and `gh issue comment`. It reuses closed issues without reopening
+them. OpenCode can nominate a markerless live task. The publisher requires a normalized
+homepage URL or an explicit homepage reference, together with the exact audit ID or a
+specific matching symptom. A different URL on the same application host rules out
+adoption. An uncorroborated nomination is recorded in `analysis.md` and does not block the
+new finding. The publisher uses `gh api` for the body-only edit that appends a marker to
+an adopted issue, with a structured URL response. Fixture
 titles start `[EDUCATIONAL]` and explicitly disclose that the evidence is synthetic.
 Evidence, page, proposed action, source filename, artifact name and run link are stored
 in issue text, where they remain accessible after the artifact expires.
@@ -129,8 +141,10 @@ in issue text, where they remain accessible after the artifact expires.
   results go in comments. A closed journal still counts as the journal.
 - Results use `<!-- lighthouse-result:v1:<fingerprint> -->`. The fingerprint covers mode,
   normalized page, collector status, error for no-data, and audit-ID-sorted findings with
-  canonicalized `details` proof. Object key order and the order of top-level Lighthouse
-  item rows are irrelevant. Wording/title, run timestamps, source SHA, run URL and artifact name are excluded.
+  canonicalized `details` proof and Lighthouse's `explanation` when present. Object key
+  order and the order of top-level Lighthouse item rows are irrelevant. Generic audit
+  titles/descriptions, model wording, run timestamps, source SHA, run URL and artifact name
+  are excluded.
   A meaningful proof/status/error change gets a new entry; an identical result anywhere
   in the journal is reused, even after an intervening result. Known tasks receive no
   routine comments; changed proof is summarized in the journal instead.
@@ -145,7 +159,8 @@ all expected finding markers and the durable journal result marker, writes `publ
 and links the existing result in the Actions summary. A missing publication is an error,
 even when the OpenCode CLI returns success. Verification exits 2 for no-data
 **even when its diagnostic journal entry was successfully published**. No-data never
-removes findings or confirms a fix. A GitHub outage can prevent a journal entry; local
+removes findings or confirms a fix. The publisher writes deterministic no-data diagnostics
+without an OpenCode install, provider key, or `analysis.json`. A GitHub outage can prevent a journal entry; local
 reasoning, `analysis-error.txt`, `analysis-step-error.txt` and available source data remain
 in the artifact instead. A model failure is analysis/publication failure, not no-findings.
 
@@ -159,6 +174,7 @@ is limited to `.audit-results/`; no working report or publication output is comm
 Node built-ins and temporary directories. Tests cover stable IDs despite title/time/URL
 format changes, mode separation, closed duplicates, all history/comment pages, unchanged
 journal reuse, meaningful proof changes, missing/damaged evidence, empty-valid vs no-data,
+no-data without model output, human-written nominations and mismatched pages or audit IDs,
 GitHub failures, incomplete publication and two fixture publications with only one write
 per finding and journal. `mise run workflows:lint` checks the Actions configuration; shellcheck coverage
 depends on shellcheck being installed. These checks do not test model decisions or actually

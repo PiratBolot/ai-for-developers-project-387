@@ -113,6 +113,19 @@ test('reordered Lighthouse item rows are unchanged evidence, not another journal
   assert.equal(plan(items).fingerprint, plan([...items].reverse()).fingerprint);
 });
 
+test('Lighthouse distinguishes a missing meta description from an empty one without opening another issue', () => {
+  const audit = { auditId: 'meta-description', title: 'Document does not have a meta description',
+    score: 0, scoreDisplayMode: 'binary' };
+  const plan = (finding, run = metadata) => planAudit({ metadata: run, findings: [finding], issues: [] });
+  const missing = plan(audit);
+  const empty = { ...audit, explanation: 'Description text is empty.' };
+  const emptyPlan = plan(empty);
+  assert.equal(missing.findings[0].marker, emptyPlan.findings[0].marker);
+  assert.notEqual(missing.resultMarker, emptyPlan.resultMarker);
+  assert.equal(emptyPlan.resultMarker, plan(empty, { ...metadata, startedAt: 'tomorrow',
+    reportFetchTime: 'tomorrow', runUrl: 'another run' }).resultMarker);
+});
+
 test('guard persists no-data diagnostics for missing input, verifies publication and links unchanged results', async t => {
   const outputDir = await mkdtemp(join(tmpdir(), 'audit-agent-'));
   t.after(() => rm(outputDir, { recursive: true, force: true }));
@@ -173,13 +186,12 @@ test('publishing a reviewed fixture twice creates one finding and one journal wi
   let failJournal = true;
   const gh = async args => {
     if (args.includes('--paginate')) return JSON.stringify([args.at(-1).includes('/comments?') ? [] : issues]);
-    assert.deepEqual(args.slice(0, 4), ['api', '--method', 'POST', 'repos/owner/repo/issues']);
+    assert.deepEqual(args.slice(0, 5), ['issue', 'create', '--repo', 'owner/repo', '--title']);
     const [, , , , , title, , body] = args;
     if (title.includes('journal') && failJournal) throw new Error('GitHub refused the journal');
     const number = issues.length + 1;
-    issues.push({ number, title: title.replace(/^title=/, ''), body: body.replace(/^body=/, ''),
-      html_url: `https://github.com/owner/repo/issues/${number}` });
-    return JSON.stringify(issues.at(-1));
+    issues.push({ number, title, body, html_url: `https://github.com/owner/repo/issues/${number}` });
+    return `${issues.at(-1).html_url}\n`;
   };
   const options = { outputDir, repo: 'owner/repo', mode: 'fixture', gh, artifact: 'lighthouse-audit-1-1' };
   await assert.rejects(runAuditAgent({ ...options, phase: 'publish' }), /refused the journal/);
@@ -198,7 +210,7 @@ test('publishing a reviewed fixture twice creates one finding and one journal wi
   await runAuditAgent({ ...options, phase: 'verify' });
 });
 
-test('a live finding cannot adopt an issue for a different page and audit with matching prefixes', async t => {
+test('an unrelated nomination for /faq and document-titles does not suppress a new homepage finding', async t => {
   const outputDir = await mkdtemp(join(tmpdir(), 'audit-adoption-'));
   t.after(() => rm(outputDir, { recursive: true, force: true }));
   await writeFile(join(outputDir, 'metadata.json'), JSON.stringify(metadata));
@@ -215,11 +227,14 @@ test('a live finding cannot adopt an issue for a different page and audit with m
   const gh = async args => {
     if (args.includes('--paginate')) return JSON.stringify([[issue]]);
     writes.push(args);
-    return JSON.stringify(issue);
+    return 'https://github.com/owner/repo/issues/28\n';
   };
   const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, artifact: 'lighthouse-audit-1-1' };
-  await assert.rejects(runAuditAgent({ ...options, phase: 'publish' }), /Cannot adopt issue 27 for document-title/);
-  assert.deepEqual(writes, []);
+  await runAuditAgent({ ...options, phase: 'publish' });
+  assert.equal(writes.length, 2);
+  assert.ok(writes.every(args => args[0] === 'issue' && args[1] === 'create'));
+  assert.match(writes[0].at(-1), /lighthouse-finding:v1:live:.*:document-title/);
+  assert.match(await readFile(join(outputDir, 'analysis.md'), 'utf8'), /Ignored uncorroborated nomination.*#27/);
 });
 
 test('live issue search keeps an exact Markdown link and audit ID but excludes partial matches', async t => {
@@ -229,7 +244,7 @@ test('live issue search keeps an exact Markdown link and audit ID but excludes p
   await writeFile(join(outputDir, 'findings.json'), JSON.stringify(findings));
   await writeFile(join(outputDir, 'lighthouse.json'), JSON.stringify({ requestedUrl: metadata.requestedUrl }));
   const equivalent = { number: 1, state: 'closed', title: 'Fix `document-title`',
-    body: '[Calendar homepage](https://calendar.example/)', html_url: 'https://github.com/owner/repo/issues/1' };
+    body: '[Calendar homepage](HTTPS://CALENDAR.example:443)', html_url: 'https://github.com/owner/repo/issues/1' };
   const issues = [equivalent,
     ...['https://calendar.example/faq', 'https://calendar.example/?page=faq', 'https://calendar.example/#faq',
       'HTTPS://other.example/(https://calendar.example/)', "https://calendar.example/'faq"].map((body, index) => ({
@@ -238,6 +253,12 @@ test('live issue search keeps an exact Markdown link and audit ID but excludes p
     { number: 7, title: 'Fix document-titles', body: 'Page: https://calendar.example/' },
     { number: 8, title: 'Fix custom-document-title', body: 'Page: https://calendar.example/' },
     { number: 9, title: '[EDUCATIONAL] Fix document-title', body: 'Page: https://calendar.example/' },
+    { number: 10, title: 'У главной страницы нет заголовка вкладки', body: 'У Календаря в браузере пустой `<title>`.' },
+    { number: 11, title: 'Missing browser tab title', body: 'Page: https://calendar.example/faq' },
+    { number: 12, title: 'Missing browser tab title on the homepage', body: 'Page: https://calendar.example/faq' },
+    { number: 13, title: 'Homepage header is missing', body: 'The text above the calendar is not rendered.' },
+    { number: 14, title: 'Homepage icon missing, but browser tab title is correct', body: '' },
+    { number: 15, title: 'Missing browser tab title', body: 'Page: https://other.example/homepage' },
   ];
   let adoptedBody;
   const gh = async args => {
@@ -248,12 +269,12 @@ test('live issue search keeps an exact Markdown link and audit ID but excludes p
       return JSON.stringify({ ...equivalent, body: adoptedBody });
     }
     assert.match(args.at(-1), /Existing task: .*issues\/1/);
-    return JSON.stringify({ html_url: 'https://github.com/owner/repo/issues/10' });
+    return 'https://github.com/owner/repo/issues/10\n';
   };
   const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, artifact: 'lighthouse-audit-1-1' };
   const plan = await runAuditAgent({ ...options, phase: 'prepare' });
   const promptInput = JSON.parse(await readFile(join(outputDir, 'agent-plan.json'), 'utf8'));
-  assert.deepEqual(promptInput.issueHistory.map(issue => issue.number), [1]);
+  assert.deepEqual(promptInput.issueHistory.map(issue => issue.number), [1, 10]);
 
   await writeFile(join(outputDir, 'analysis.json'), JSON.stringify({
     summary: 'Lighthouse found a missing document title.',
@@ -262,6 +283,22 @@ test('live issue search keeps an exact Markdown link and audit ID but excludes p
   }));
   await runAuditAgent({ ...options, phase: 'publish' });
   assert.equal(adoptedBody, `${equivalent.body}\n\n${plan.findings[0].marker}`);
+  const analysisPath = join(outputDir, 'analysis.json');
+  const analysis = JSON.parse(await readFile(analysisPath, 'utf8'));
+  analysis.findings[0].existingIssueNumber = 10;
+  await writeFile(analysisPath, JSON.stringify(analysis));
+  const semanticIssue = issues.find(issue => issue.number === 10);
+  semanticIssue.html_url = 'https://github.com/owner/repo/issues/10';
+  await runAuditAgent({ ...options, phase: 'publish', gh: async args => {
+    if (args.includes('--paginate')) return JSON.stringify([[semanticIssue]]);
+    if (args[2] === 'PATCH') {
+      assert.equal(args[3], 'repos/owner/repo/issues/10');
+      assert.equal(args.at(-1), `body=${semanticIssue.body}\n\n${plan.findings[0].marker}`);
+      return JSON.stringify(semanticIssue);
+    }
+    assert.match(args.at(-1), /Existing task: .*issues\/10/);
+    return 'https://github.com/owner/repo/issues/14\n';
+  } });
 });
 
 test('the same journal records no data and a valid empty report as different results', async t => {
@@ -272,25 +309,31 @@ test('the same journal records no data and a valid empty report as different res
   const journalUrl = 'https://github.com/owner/repo/issues/1';
   const gh = async args => {
     if (args.includes('--paginate')) return JSON.stringify([args.at(-1).includes('/comments?') ? comments : issues]);
-    assert.deepEqual(args.slice(0, 3), ['api', '--method', 'POST']);
-    const body = args.at(-1).replace(/^body=/, '');
-    if (args[3] === 'repos/owner/repo/issues') {
+    const body = args.at(-1);
+    if (args[1] === 'create') {
+      assert.deepEqual(args.slice(0, 4), ['issue', 'create', '--repo', 'owner/repo']);
       issues.push({ number: 1, body, html_url: journalUrl });
-      return JSON.stringify(issues.at(-1));
+      return `${journalUrl}\n`;
     }
-    assert.equal(args[3], 'repos/owner/repo/issues/1/comments');
+    assert.deepEqual(args.slice(0, 5), ['issue', 'comment', '1', '--repo', 'owner/repo']);
     comments.push({ body, html_url: `${journalUrl}#issuecomment-1` });
-    return JSON.stringify(comments.at(-1));
+    return `${comments.at(-1).html_url}\n`;
   };
   const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, runUrl: metadata.runUrl,
     artifact: 'lighthouse-audit-1-1', phase: 'publish' };
   const saveAnalysis = summary => writeFile(join(outputDir, 'analysis.json'), JSON.stringify({ summary, findings: [] }));
   await collectAudit({ mode: 'live', outputDir }); // missing APP_URL, no external request
-  await saveAnalysis('Could not audit the homepage.');
   await runAuditAgent(options);
+  // A missing key can leave no output; a failed provider can leave invalid output.
+  await writeFile(join(outputDir, 'analysis.json'), 'malformed');
+  await runAuditAgent(options);
+  assert.equal(comments.length, 0);
   assert.match(issues[0].body, /\*\*no-data\*\*/);
   assert.match(issues[0].body, /APP_URL is required/);
   assert.doesNotMatch(issues[0].body, /no failures/);
+  const verified = await runAuditAgent({ ...options, phase: 'verify' });
+  assert.equal(verified.status, 'no-data');
+  assert.match(await readFile(join(outputDir, 'analysis.md'), 'utf8'), /APP_URL is required/);
 
   await writeFile(join(outputDir, 'metadata.json'), JSON.stringify({ ...metadata, status: 'valid-no-findings' }));
   await writeFile(join(outputDir, 'findings.json'), '[]');

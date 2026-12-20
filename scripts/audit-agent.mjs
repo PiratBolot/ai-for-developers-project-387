@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { auditIds } from './audit-contract.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const canonical = value => Array.isArray(value) ? value.map(canonical) :
@@ -17,7 +18,6 @@ function canonicalEvidence(details) {
 }
 const journalMarker = '<!-- lighthouse-journal:v1 -->';
 const contains = (body, marker) => (body ?? '').split(/\r?\n/).some(line => line.trim() === marker);
-const auditIds = ['document-title', 'html-has-lang', 'meta-description', 'image-alt', 'button-name', 'link-name', 'color-contrast'];
 function uniqueIssue(issues, marker) {
   const matches = issues.filter(issue => contains(issue.body, marker));
   if (matches.length > 1) throw new Error(`Multiple issues have marker ${marker}; manual reconciliation required`);
@@ -46,13 +46,14 @@ export function planAudit({ metadata, findings, issues }) {
     auditId: finding.auditId,
     marker: `<!-- lighthouse-finding:v1:${metadata.mode}:${hash(page)}:${finding.auditId} -->`,
     evidence: finding.details ?? null,
+    explanation: finding.explanation,
     existing: null,
   })).sort((a, b) => a.auditId.localeCompare(b.auditId));
   for (const finding of planned) finding.existing = uniqueIssue(issues, finding.marker);
   const journal = uniqueIssue(issues, journalMarker);
   const error = metadata.status === 'no-data' ? metadata.error ?? 'Collection did not produce validated data' : null;
   const fingerprint = hash(canonical({ mode: metadata.mode, page, status: metadata.status, error,
-    findings: planned.map(({ auditId, evidence }) => ({ auditId, evidence: canonicalEvidence(evidence) })) }));
+    findings: planned.map(({ auditId, evidence, explanation }) => ({ auditId, evidence: canonicalEvidence(evidence), explanation })) }));
   const resultMarker = `<!-- lighthouse-result:v1:${fingerprint} -->`;
   const previousResults = journal ? [journal, ...(journal.comments ?? [])].filter(entry => contains(entry.body, resultMarker)) : [];
   if (previousResults.length > 1) throw new Error('Duplicate journal result; manual reconciliation required');
@@ -101,8 +102,9 @@ async function readCollectorInput(outputDir, mode) {
     }
     return { metadata, findings };
   } catch (error) {
+    const reason = error.code && error.path ? `${basename(error.path)} (${error.code})` : error.message;
     return { metadata: { schemaVersion: 1, mode, educational: mode === 'fixture', status: 'no-data',
-      requestedUrl: null, error: `Collector evidence unavailable: ${error.message}` }, findings: [] };
+      requestedUrl: null, error: `Collector evidence unavailable: ${reason}` }, findings: [] };
   }
 }
 
@@ -113,18 +115,47 @@ function checkedText(value, name, limit) {
   return value.trim();
 }
 
+const homepageMention = /\b(?:home\s?page|main page|root page)\b|главн\p{L}*\s+страниц\p{L}*/iu;
+const issueUrls = /(^|[\s(<`"'])(https?:\/\/\S+)/gi;
+const missingBefore = /(?:\b(?:missing|empty|absent|no|blank|without|lacks?|does not have)\b(?:\s+(?:a|an|the))?|(?<!\p{L})(?:нет|без|пуст\p{L}*|отсутств\p{L}*))\s+`?$/iu;
+const missingAfter = /^`?\s+(?:(?:is|are|was)\s+)?(?:\b(?:missing|empty|absent|blank)\b|пуст\p{L}*|отсутств\p{L}*)/iu;
+const issueSymptoms = {
+  'document-title': /<title\s*>|\b(?:document|page|(?:browser )?tab) title\b|заголов\p{L}*\s+вкладк\p{L}*/giu,
+  'html-has-lang': /\b(?:html lang|lang attribute)\b|атрибут\p{L}*\s+`?lang\b/giu,
+  'meta-description': /\bmeta description\b|<meta\b[^>]*\bname=["']description["']|метаописани\p{L}*/giu,
+  'image-alt': /\b(?:image alt|alt (?:text|attribute))\b|альтернативн\p{L}*\s+текст\p{L}*/giu,
+  'button-name': /\b(?:accessible names?|aria-label)\b/giu,
+  'link-name': /\b(?:accessible names?|aria-label)\b/giu,
+  'color-contrast': /\b(?:low|poor|insufficient) (?:colou?r |text )?contrast\b|недостаточн\p{L}*\s+контраст\p{L}*/giu,
+};
+
+function describesSymptom(line, auditId) {
+  if (auditId === 'button-name' && !/\bbuttons?\b/i.test(line)) return false;
+  if (auditId === 'link-name' && !/\blinks?\b/i.test(line)) return false;
+  return line.matchAll(issueSymptoms[auditId]).some(({ 0: symptom, index }) =>
+    auditId === 'color-contrast' || missingBefore.test(line.slice(0, index)) ||
+    missingAfter.test(line.slice(index + symptom.length)));
+}
+
 function isEquivalentCandidate(issue, plan, finding) {
   const text = `${issue.title}\n${issue.body}`;
-  if (plan.mode !== 'live' || !issue.body || /educational|<!--\s*lighthouse-/i.test(text)) return false;
+  if (plan.mode !== 'live' || /educational|<!--\s*lighthouse-/i.test(text)) return false;
 
-  // Match full URL tokens: an audit of the homepage does not cover a subpage,
-  // query, fragment, or an address embedded inside another URL.
-  const urls = issue.body.matchAll(/(^|[\s(<`"'])(https?:\/\/\S+)/gi);
+  // Parse complete URL tokens before comparing canonical hrefs. An explicit
+  // subpage on this application contradicts a semantic homepage nomination.
+  const hostname = new URL(plan.page).hostname;
+  let mentionsPage = false;
   const closingDelimiters = { '(': ')', '<': '>', '`': '`', '"': '"', "'": "'" };
-  const mentionsPage = urls.some(([, opener, url]) =>
-    url === plan.page || url === `${plan.page}${closingDelimiters[opener] ?? ''}`);
-  const identifiers = text.match(/[\p{L}\p{M}\p{N}_-]+/gu);
-  return mentionsPage && (identifiers?.includes(finding.auditId) ?? false);
+  for (const [, opener, token] of text.matchAll(issueUrls)) {
+    const closer = closingDelimiters[opener];
+    const url = URL.parse(closer && token.endsWith(closer) ? token.slice(0, -1) : token);
+    if (url?.href === plan.page) mentionsPage = true;
+    else if (url?.hostname === hostname) return false;
+  }
+  const description = text.replace(issueUrls, '$1');
+  if (!mentionsPage && !homepageMention.test(description)) return false;
+  const identifiers = description.match(/[\p{L}\p{M}\p{N}_-]+/gu);
+  return identifiers?.includes(finding.auditId) || description.split(/\r?\n/).some(line => describesSymptom(line, finding.auditId));
 }
 
 function readAnalysis(analysis, plan, issues) {
@@ -133,6 +164,7 @@ function readAnalysis(analysis, plan, issues) {
     throw new Error('OpenCode must analyze exactly the selected findings');
   }
   const claimedIssues = new Set();
+  const warnings = [];
   const findings = plan.findings.map(finding => {
     const matches = analysis.findings.filter(entry => entry.auditId === finding.auditId);
     if (matches.length !== 1) throw new Error(`Missing or duplicate analysis for ${finding.auditId}`);
@@ -143,26 +175,28 @@ function readAnalysis(analysis, plan, issues) {
     const action = checkedText(entry.action, 'action', 2_000);
     let equivalent;
     if (!finding.existing && entry.existingIssueNumber != null) {
-      equivalent = issues.find(issue => issue.number === entry.existingIssueNumber);
-      // Only adopt a task with evidence of the same page, audit and mode in its text.
-      if (!equivalent || !isEquivalentCandidate(equivalent, plan, finding) || claimedIssues.has(equivalent.number)) {
-        throw new Error(`Cannot adopt issue ${entry.existingIssueNumber} for ${finding.auditId}`);
+      const candidate = issues.find(issue => issue.number === entry.existingIssueNumber);
+      // An uncorroborated nomination cannot veto publishing a selected finding.
+      if (candidate && isEquivalentCandidate(candidate, plan, finding) && !claimedIssues.has(candidate.number)) {
+        equivalent = candidate;
+        claimedIssues.add(candidate.number);
+      } else {
+        const number = Number.isSafeInteger(entry.existingIssueNumber) ? ` #${entry.existingIssueNumber}` : '';
+        warnings.push(`Ignored uncorroborated nomination${number} for ${finding.auditId}.`);
       }
-      claimedIssues.add(equivalent.number);
     }
     return { ...finding, title, evidence, action, equivalent };
   });
-  return { summary, findings };
+  return { summary, findings, warnings };
 }
 
 async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
   if (!runUrl || !artifact) throw new Error('A workflow run link and artifact name are required');
   const issuesEndpoint = `repos/${repo}/issues`;
-  const writeIssue = async (method, endpoint, fields) => {
-    const args = Object.entries(fields).flatMap(([key, value]) => ['-f', `${key}=${value}`]);
-    const result = JSON.parse(await gh(['api', '--method', method, endpoint, ...args]));
-    if (!result.html_url) throw new Error('GitHub did not return a publication URL');
-    return result.html_url;
+  const createIssue = async (title, body) => {
+    const url = (await gh(['issue', 'create', '--repo', repo, '--title', title, '--body', body])).trim();
+    if (!url) throw new Error('GitHub did not return a publication URL');
+    return url;
   };
 
   const educational = plan.mode === 'fixture';
@@ -176,13 +210,15 @@ async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
     let disposition = 'Existing task';
     if (!issueUrl && finding.equivalent) {
       const issue = finding.equivalent;
-      issueUrl = await writeIssue('PATCH', `${issuesEndpoint}/${issue.number}`, { body: `${issue.body}\n\n${finding.marker}` });
+      const body = issue.body ? `${issue.body}\n\n${finding.marker}` : finding.marker;
+      const adopted = JSON.parse(await gh(['api', '--method', 'PATCH', `${issuesEndpoint}/${issue.number}`, '-f', `body=${body}`]));
+      if (!adopted.html_url) throw new Error('GitHub did not return a publication URL');
+      issueUrl = adopted.html_url;
     } else if (!issueUrl) {
       disposition = 'New finding';
-      issueUrl = await writeIssue('POST', issuesEndpoint, {
-        title: `${educational ? '[EDUCATIONAL]' : '[Lighthouse]'} ${finding.title}`,
-        body: `${finding.marker}\n\nAudit: \`${finding.auditId}\` (binary score 0)\n\nEvidence: ${finding.evidence}\n\nProposed action: ${finding.action}\n\n${context}`,
-      });
+      const title = `${educational ? '[EDUCATIONAL]' : '[Lighthouse]'} ${finding.title}`;
+      const body = `${finding.marker}\n\nAudit: \`${finding.auditId}\` (binary score 0)\n\nEvidence: ${finding.evidence}\n\nProposed action: ${finding.action}\n\n${context}`;
+      issueUrl = await createIssue(title, body);
     }
     results.push(`- ${disposition}: [\`${finding.auditId}\`](${issueUrl}) — ${finding.evidence}`);
   }
@@ -195,8 +231,8 @@ async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
     'no-data': `Collection did not yield validated evidence; this run cannot assess or confirm fixes.\n\nReason:\n${error}`,
   };
   const body = `${plan.resultMarker}\n\nResult: **${plan.status}**\n\n${conclusions[plan.status]}\n\n${analysis.summary}\n\n${context}`;
-  if (plan.journal) await writeIssue('POST', `${issuesEndpoint}/${plan.journal.number}/comments`, { body });
-  else await writeIssue('POST', issuesEndpoint, { title: 'Scheduled Lighthouse audit journal', body: `${plan.journalMarker}\n\n${body}` });
+  if (plan.journal) await gh(['issue', 'comment', String(plan.journal.number), '--repo', repo, '--body', body]);
+  else await createIssue('Scheduled Lighthouse audit journal', `${plan.journalMarker}\n\n${body}`);
 }
 
 export async function runAuditAgent({ phase, outputDir, repo, mode, gh, summaryPath, runUrl, artifact }) {
@@ -213,10 +249,12 @@ export async function runAuditAgent({ phase, outputDir, repo, mode, gh, summaryP
       await writeFile(join(outputDir, 'agent-plan.json'), JSON.stringify({ ...plan, issueHistory }, null, 2));
     }
     if (phase === 'publish') {
-      const json = JSON.parse(await readFile(join(outputDir, 'analysis.json'), 'utf8'));
-      const analysis = readAnalysis(json, plan, issues);
+      const analysis = plan.status === 'no-data' ? {
+        summary: 'No validated Lighthouse evidence to analyze.', findings: [], warnings: [],
+      } : readAnalysis(JSON.parse(await readFile(join(outputDir, 'analysis.json'), 'utf8')), plan, issues);
       const details = analysis.findings.map(finding => `### ${finding.auditId}\n\n${finding.evidence}\n\nProposed action: ${finding.action}`);
-      await writeFile(join(outputDir, 'analysis.md'), `# ${plan.mode}: ${plan.status}\n\n${analysis.summary}\n\n${details.join('\n\n')}\n`);
+      if (plan.status === 'no-data') details.push(`Collection diagnostic: ${plan.error}`);
+      await writeFile(join(outputDir, 'analysis.md'), `# ${plan.mode}: ${plan.status}\n\n${analysis.summary}\n\n${[...details, ...analysis.warnings].join('\n\n')}\n`);
       await publishAudit({ plan, analysis, repo, gh, runUrl: runUrl ?? input.metadata.runUrl, artifact });
     }
     if (phase === 'verify') {
@@ -245,6 +283,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       artifact: env.GITHUB_RUN_ID ? `lighthouse-audit-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}` : null,
       gh: async args => (await promisify(execFile)('gh', args, { timeout: 30_000, maxBuffer: 32 * 1024 * 1024 })).stdout,
     });
+    if (process.argv[2] === 'prepare' && env.GITHUB_OUTPUT) {
+      await writeFile(env.GITHUB_OUTPUT, `status=${plan.status}\n`, { flag: 'a' });
+    }
     if (process.argv[2] === 'verify' && plan.status === 'no-data') process.exitCode = 2;
   } catch (error) {
     console.error(error);

@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { auditIds } from './audit-contract.mjs';
 
 const fixture = new URL('./fixtures/lighthouse-educational.json', import.meta.url);
-const auditIds = ['document-title', 'html-has-lang', 'meta-description', 'image-alt', 'button-name', 'link-name', 'color-contrast'];
 const lighthouseVersion = (await readFile(new URL('../mise.toml', import.meta.url), 'utf8')).match(/^"npm:lighthouse" = "([^"]+)"$/m)[1];
 
 export async function collectAudit({ mode, outputDir, appUrl, runUrl = null, sha = null,
