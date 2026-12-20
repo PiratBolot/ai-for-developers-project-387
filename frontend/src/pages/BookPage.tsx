@@ -59,7 +59,7 @@ export function BookPage() {
   });
   const [fieldErrors, setFieldErrors] = useState<GuestFieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
-  const [result, setResult] = useState<MeetingDto | null>(null);
+  const [result, setResult] = useState<{ meeting: MeetingDto; startsAt: Date | null } | null>(null);
   const [alert, setAlert] = useState<SlotAlertKind | null>(null);
   const [chosenZone, setChosenZone] = useState<string | null>(null);
   const browserZone = useMemo(() => readBrowserTimeZone(), []);
@@ -180,7 +180,8 @@ export function BookPage() {
             ? { name: guestValues.name, email: guestValues.email, comment }
             : { name: guestValues.name, email: guestValues.email },
       });
-      setResult(meeting);
+      const slot = slotsByDate[selectedDate]?.find((option) => option.start === selectedSlot);
+      setResult({ meeting, startsAt: slot?.startsAt ?? null });
       setAlert(null);
       setFieldErrors({});
     } catch (error) {
@@ -241,8 +242,14 @@ export function BookPage() {
         <p role="alert" className="max-w-2xl rounded-xl border border-dashed p-6 text-center">
           Не удалось загрузить календарь — обновите страницу.
         </p>
-      ) : result !== null && calendarZone !== null ? (
-        <ResultPanel meeting={result} timeZone={calendarZone} onRestart={handleRestart} />
+      ) : result !== null && calendarZone !== null && guestZone !== null ? (
+        <ResultPanel
+          meeting={result.meeting}
+          calendarZone={calendarZone}
+          guestZone={guestZone}
+          startsAt={result.startsAt}
+          onRestart={handleRestart}
+        />
       ) : selectedType === null ? (
         <div className="flex max-w-2xl flex-col gap-3">
           <h2 className="font-heading text-lg font-medium">Выберите Тип встречи</h2>
