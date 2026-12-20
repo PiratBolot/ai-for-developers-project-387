@@ -77,6 +77,11 @@ function startsFor(date: string): string[] {
   return ["09:00", "10:00"];
 }
 
+/** Моменты тех же стартов: Europe/Moscow — UTC+3 круглый год. */
+function startsAtFor(date: string): Date[] {
+  return startsFor(date).map((start) => new Date(`${date}T${start}:00+03:00`));
+}
+
 function chip(date: string) {
   const parts = dayChipParts(date);
   return screen.getByRole("button", { name: new RegExp(`^${parts.weekday}, ${parts.day} `) });
@@ -88,7 +93,12 @@ describe("BookPage", () => {
     mockedTypes.mockResolvedValue(types);
     mockedAvailability.mockResolvedValue(seededAvailability);
     mockedSlots.mockImplementation((_typeId, date) => {
-      return Promise.resolve({ date, timezone: "Europe/Moscow", starts: startsFor(date) });
+      return Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: startsFor(date),
+        startsAt: startsAtFor(date),
+      });
     });
   });
 
@@ -188,7 +198,12 @@ describe("BookPage — подтверждение Записи", () => {
     mockedTypes.mockResolvedValue(types);
     mockedAvailability.mockResolvedValue(seededAvailability);
     mockedSlots.mockImplementation((_typeId, date) => {
-      return Promise.resolve({ date, timezone: "Europe/Moscow", starts: startsFor(date) });
+      return Promise.resolve({
+        date,
+        timezone: "Europe/Moscow",
+        starts: startsFor(date),
+        startsAt: startsAtFor(date),
+      });
     });
     mockedCreate.mockResolvedValue(createdMeeting);
   });

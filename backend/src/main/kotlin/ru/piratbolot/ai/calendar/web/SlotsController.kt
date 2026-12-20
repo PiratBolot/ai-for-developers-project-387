@@ -12,7 +12,9 @@ import ru.piratbolot.ai.calendar.meeting.MeetingRepository
 import ru.piratbolot.ai.calendar.meetingtype.MeetingTypeRepository
 import ru.piratbolot.ai.calendar.slots.SlotCalculator
 import ru.piratbolot.ai.calendar.slots.SlotsResponse
+import ru.piratbolot.ai.calendar.support.Hhmm
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeParseException
@@ -63,8 +65,19 @@ class SlotsController(
             date = localDate.toString(),
             timezone = availability.timezone,
             starts = starts,
+            startsAt = starts.map { startInstantOf(localDate, it, zone) },
         )
     }
+
+    /** Момент старта «HH:MM» даты в Поясе календаря; все предложенные старты в нём существуют. */
+    private fun startInstantOf(
+        date: LocalDate,
+        start: String,
+        zone: ZoneId,
+    ): Instant =
+        checkNotNull(SlotCalculator.startInstant(date, Hhmm.toMinutes(start), zone)) {
+            "Старт $start не существует в поясе $zone"
+        }
 
     /** Дата запроса — «YYYY-MM-DD» и существующий календарный день (ADR-0005). */
     private fun parseDate(date: String): LocalDate {

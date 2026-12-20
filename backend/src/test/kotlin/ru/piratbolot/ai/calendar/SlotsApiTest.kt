@@ -16,6 +16,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -35,14 +36,29 @@ class SlotsApiTest {
     @Autowired
     private lateinit var jdbcClient: JdbcClient
 
-    /** Фиксированные часы вместо системных — детерминированное «сейчас» (ADR-0004). */
+    /** Подменяемые часы вместо системных — детерминированное «сейчас» (ADR-0004). */
     @TestBean
     private lateinit var clock: Clock
 
+    /** Часы теста: по умолчанию 13:30:45 по Europe/Moscow, тест может переставить «сейчас». */
+    private class SettableClock(
+        var now: Instant,
+    ) : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = now
+    }
+
     companion object {
         /** 13:30:45 по Europe/Moscow — с секундами, чтобы проверить усечение до минуты. */
+        private val DEFAULT_NOW = Instant.parse("2026-12-07T10:30:45Z")
+
+        private val settableClock = SettableClock(DEFAULT_NOW)
+
         @JvmStatic
-        fun clock(): Clock = Clock.fixed(Instant.parse("2026-12-07T10:30:45Z"), ZoneOffset.UTC)
+        fun clock(): Clock = settableClock
     }
 
     private val hourTypeId: UUID = UUID.fromString("0198f6a1-7a2b-7000-8000-000000000060")
@@ -50,6 +66,7 @@ class SlotsApiTest {
 
     @BeforeEach
     fun resetData() {
+        settableClock.now = DEFAULT_NOW
         jdbcClient.sql("DELETE FROM meeting_type").update()
         jdbcClient.sql("DELETE FROM availability_interval").update()
         jdbcClient.sql("UPDATE availability_settings SET timezone = 'Europe/Moscow'").update()
@@ -78,6 +95,11 @@ class SlotsApiTest {
             listOf("14:00", "15:00", "16:00"),
             JsonPath.read(response.contentAsString, "$.starts"),
         )
+        // Europe/Moscow — UTC+3 круглый год: моменты startsAt по порядку совпадают со starts
+        assertEquals(
+            listOf("2026-12-07T11:00:00Z", "2026-12-07T12:00:00Z", "2026-12-07T13:00:00Z"),
+            JsonPath.read(response.contentAsString, "$.startsAt"),
+        )
     }
 
     @Test
@@ -101,6 +123,7 @@ class SlotsApiTest {
         assertEquals(200, response.status)
         assertEquals("2026-12-13", JsonPath.read(response.contentAsString, "$.date"))
         assertEquals(emptyList<String>(), JsonPath.read(response.contentAsString, "$.starts"))
+        assertEquals(emptyList<String>(), JsonPath.read(response.contentAsString, "$.startsAt"))
     }
 
     @Test
@@ -115,7 +138,51 @@ class SlotsApiTest {
                 JsonPath.read(response.contentAsString, "$.starts"),
                 "Ожидались пустые starts для даты: $date",
             )
+            assertEquals(
+                emptyList<String>(),
+                JsonPath.read(response.contentAsString, "$.startsAt"),
+                "Ожидались пустые startsAt для даты: $date",
+            )
         }
+    }
+
+    @Test
+    fun `GET shifts startsAt by the calendar zone offset across the spring DST transition`() {
+        // Europe/Berlin: 2027-03-28 в 02:00 часы идут вперёд, +01:00 → +02:00.
+        // Суббота 03-27 и воскресенье 03-28: один и тот же старт 09:00 — разные UTC-моменты
+        jdbcClient.sql("UPDATE availability_settings SET timezone = 'Europe/Berlin'").update()
+        jdbcClient
+            .sql("INSERT INTO availability_interval (day_of_week, start_minute, end_minute) VALUES (6, 540, 600), (7, 540, 600)")
+            .update()
+        settableClock.now = Instant.parse("2027-03-27T00:00:00Z")
+
+        val saturday = getSlots("$hourTypeId", "2027-03-27")
+        val sunday = getSlots("$hourTypeId", "2027-03-28")
+
+        assertEquals("Europe/Berlin", JsonPath.read(sunday.contentAsString, "$.timezone"))
+        assertEquals(listOf("09:00"), JsonPath.read(saturday.contentAsString, "$.starts"))
+        assertEquals(listOf("2027-03-27T08:00:00Z"), JsonPath.read(saturday.contentAsString, "$.startsAt"))
+        assertEquals(listOf("09:00"), JsonPath.read(sunday.contentAsString, "$.starts"))
+        assertEquals(listOf("2027-03-28T07:00:00Z"), JsonPath.read(sunday.contentAsString, "$.startsAt"))
+    }
+
+    @Test
+    fun `GET keeps startsAt aligned with starts when the DST gap removes a start`() {
+        // Воскресенье 2027-03-28 в Europe/Berlin, интервал 01:00–05:00, шаг 60 минут:
+        // локального 02:00 не существует — старт не предлагается, startsAt идёт строго по starts
+        jdbcClient.sql("UPDATE availability_settings SET timezone = 'Europe/Berlin'").update()
+        jdbcClient
+            .sql("INSERT INTO availability_interval (day_of_week, start_minute, end_minute) VALUES (7, 60, 300)")
+            .update()
+        settableClock.now = Instant.parse("2027-03-27T00:00:00Z")
+
+        val response = getSlots("$hourTypeId", "2027-03-28")
+
+        assertEquals(listOf("01:00", "03:00", "04:00"), JsonPath.read(response.contentAsString, "$.starts"))
+        assertEquals(
+            listOf("2027-03-28T00:00:00Z", "2027-03-28T01:00:00Z", "2027-03-28T02:00:00Z"),
+            JsonPath.read(response.contentAsString, "$.startsAt"),
+        )
     }
 
     @Test
