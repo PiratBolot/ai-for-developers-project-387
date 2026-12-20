@@ -146,7 +146,7 @@ hk install --mise
 - `fixture`: [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50648833350) · [артефакт](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50648833350/artifacts/17375616284). Агент создал [учебный issue #32](https://github.com/PiratBolot/ai-for-developers-project-387/issues/32) и [комментарий в журнале](https://github.com/PiratBolot/ai-for-developers-project-387/issues/31#issuecomment-7890095955).
 - Повтор `fixture`: [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50649061128) · [артефакт](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50649061128/artifacts/17374763260). SHA-256 файлов `fixture.json` и `publication.json` совпали с первым учебным запуском. Остался один учебный issue, повторный комментарий не появился.
 
-Отдельно локальные тесты (`mise run audit:test`) проверяют, что валидный отчёт без ошибок из списка даёт `valid-no-findings`, а отсутствие или ошибка сбора данных даёт `no-data` с диагностикой в журнале и не считается успешным аудитом.
+Отдельно локальные тесты (`mise run audit:test`) проверяют, что валидный отчёт без ошибок из списка даёт `valid-no-findings`, а отсутствие или ошибка сбора данных даёт `no-data`. При `no-data` воркфлоу пропускает OpenCode и записывает диагностику в журнал отдельным шагом; такой запуск не считается успешным аудитом.
 
 **Личные выводы**
 

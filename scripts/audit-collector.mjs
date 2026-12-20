@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { auditIds } from './audit-contract.mjs';
+import { auditIds, isHomepageUrl } from './audit-contract.mjs';
 
 const fixture = new URL('./fixtures/lighthouse-educational.json', import.meta.url);
 const lighthouseVersion = (await readFile(new URL('../mise.toml', import.meta.url), 'utf8')).match(/^"npm:lighthouse" = "([^"]+)"$/m)[1];
@@ -30,7 +30,7 @@ export async function collectAudit({ mode, outputDir, appUrl, runUrl = null, sha
     } else if (mode === 'live') {
       if (!appUrl) throw new Error('APP_URL is required');
       const url = new URL(appUrl);
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+      if (!isHomepageUrl(url)) {
         throw new Error('APP_URL must be an HTTP(S) application origin without credentials, path, query or fragment');
       }
       result.requestedUrl = url.href;
