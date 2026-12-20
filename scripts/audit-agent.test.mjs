@@ -198,6 +198,72 @@ test('publishing a reviewed fixture twice creates one finding and one journal wi
   await runAuditAgent({ ...options, phase: 'verify' });
 });
 
+test('a live finding cannot adopt an issue for a different page and audit with matching prefixes', async t => {
+  const outputDir = await mkdtemp(join(tmpdir(), 'audit-adoption-'));
+  t.after(() => rm(outputDir, { recursive: true, force: true }));
+  await writeFile(join(outputDir, 'metadata.json'), JSON.stringify(metadata));
+  await writeFile(join(outputDir, 'findings.json'), JSON.stringify(findings));
+  await writeFile(join(outputDir, 'lighthouse.json'), JSON.stringify({ requestedUrl: metadata.requestedUrl }));
+  await writeFile(join(outputDir, 'analysis.json'), JSON.stringify({
+    summary: 'Lighthouse found a missing document title.',
+    findings: [{ auditId: 'document-title', title: 'Missing document title', evidence: 'The audit scored 0.',
+      action: 'Give the homepage a descriptive title.', existingIssueNumber: 27 }],
+  }));
+  const issue = { number: 27, title: 'Fix document-titles', body: 'Page: https://calendar.example/faq',
+    html_url: 'https://github.com/owner/repo/issues/27' };
+  const writes = [];
+  const gh = async args => {
+    if (args.includes('--paginate')) return JSON.stringify([[issue]]);
+    writes.push(args);
+    return JSON.stringify(issue);
+  };
+  const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, artifact: 'lighthouse-audit-1-1' };
+  await assert.rejects(runAuditAgent({ ...options, phase: 'publish' }), /Cannot adopt issue 27 for document-title/);
+  assert.deepEqual(writes, []);
+});
+
+test('live issue search keeps an exact Markdown link and audit ID but excludes partial matches', async t => {
+  const outputDir = await mkdtemp(join(tmpdir(), 'audit-search-'));
+  t.after(() => rm(outputDir, { recursive: true, force: true }));
+  await writeFile(join(outputDir, 'metadata.json'), JSON.stringify(metadata));
+  await writeFile(join(outputDir, 'findings.json'), JSON.stringify(findings));
+  await writeFile(join(outputDir, 'lighthouse.json'), JSON.stringify({ requestedUrl: metadata.requestedUrl }));
+  const equivalent = { number: 1, state: 'closed', title: 'Fix `document-title`',
+    body: '[Calendar homepage](https://calendar.example/)', html_url: 'https://github.com/owner/repo/issues/1' };
+  const issues = [equivalent,
+    ...['https://calendar.example/faq', 'https://calendar.example/?page=faq', 'https://calendar.example/#faq',
+      'HTTPS://other.example/(https://calendar.example/)', "https://calendar.example/'faq"].map((body, index) => ({
+      number: index + 2, title: equivalent.title, body,
+    })),
+    { number: 7, title: 'Fix document-titles', body: 'Page: https://calendar.example/' },
+    { number: 8, title: 'Fix custom-document-title', body: 'Page: https://calendar.example/' },
+    { number: 9, title: '[EDUCATIONAL] Fix document-title', body: 'Page: https://calendar.example/' },
+  ];
+  let adoptedBody;
+  const gh = async args => {
+    if (args.includes('--paginate')) return JSON.stringify([issues]);
+    if (args[2] === 'PATCH') {
+      assert.equal(args[3], 'repos/owner/repo/issues/1');
+      adoptedBody = args.at(-1).replace(/^body=/, '');
+      return JSON.stringify({ ...equivalent, body: adoptedBody });
+    }
+    assert.match(args.at(-1), /Existing task: .*issues\/1/);
+    return JSON.stringify({ html_url: 'https://github.com/owner/repo/issues/10' });
+  };
+  const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, artifact: 'lighthouse-audit-1-1' };
+  const plan = await runAuditAgent({ ...options, phase: 'prepare' });
+  const promptInput = JSON.parse(await readFile(join(outputDir, 'agent-plan.json'), 'utf8'));
+  assert.deepEqual(promptInput.issueHistory.map(issue => issue.number), [1]);
+
+  await writeFile(join(outputDir, 'analysis.json'), JSON.stringify({
+    summary: 'Lighthouse found a missing document title.',
+    findings: [{ auditId: 'document-title', title: 'Missing document title', evidence: 'The audit scored 0.',
+      action: 'Give the homepage a descriptive title.', existingIssueNumber: 1 }],
+  }));
+  await runAuditAgent({ ...options, phase: 'publish' });
+  assert.equal(adoptedBody, `${equivalent.body}\n\n${plan.findings[0].marker}`);
+});
+
 test('the same journal records no data and a valid empty report as different results', async t => {
   const outputDir = await mkdtemp(join(tmpdir(), 'audit-journal-'));
   t.after(() => rm(outputDir, { recursive: true, force: true }));

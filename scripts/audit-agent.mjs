@@ -115,8 +115,16 @@ function checkedText(value, name, limit) {
 
 function isEquivalentCandidate(issue, plan, finding) {
   const text = `${issue.title}\n${issue.body}`;
-  return plan.mode === 'live' && issue.body?.includes(plan.page) && text.includes(finding.auditId) &&
-    !/educational|<!--\s*lighthouse-/i.test(text);
+  if (plan.mode !== 'live' || !issue.body || /educational|<!--\s*lighthouse-/i.test(text)) return false;
+
+  // Match full URL tokens: an audit of the homepage does not cover a subpage,
+  // query, fragment, or an address embedded inside another URL.
+  const urls = issue.body.matchAll(/(^|[\s(<`"'])(https?:\/\/\S+)/gi);
+  const closingDelimiters = { '(': ')', '<': '>', '`': '`', '"': '"', "'": "'" };
+  const mentionsPage = urls.some(([, opener, url]) =>
+    url === plan.page || url === `${plan.page}${closingDelimiters[opener] ?? ''}`);
+  const identifiers = text.match(/[\p{L}\p{M}\p{N}_-]+/gu);
+  return mentionsPage && (identifiers?.includes(finding.auditId) ?? false);
 }
 
 function readAnalysis(analysis, plan, issues) {
