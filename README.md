@@ -80,6 +80,34 @@ hk install --mise
 
 Версии инструментов: `mise.toml`.
 
+## OpenCode в GitHub Actions
+
+[Воркфлоу OpenCode](./.github/workflows/opencode.yml) отвечает на вопросы по issue и PR и может внести изменения в код по запросу. Он запускает `opencode run` с моделью `opencode/claude-sonnet-5-5`. OpenCode CLI версии `2.6.4` скачивается из официального релиза с проверкой SHA-256. Скиллы Matt Pocock устанавливаются на раннере из закреплённого коммита; настройки GitHub Issues и пример вызова скилла описаны в [docs/agents/](./docs/agents/README.md).
+
+Воркфлоу реагирует на новые комментарии к issue и PR (`issue_comment`) и новые комментарии к строкам диффа PR (`pull_request_review_comment`). Команду может отправить владелец репозитория или, если задана переменная `AGENT_USERS`, только пользователь из указанного в ней JSON-массива логинов. Комментарии ботов игнорируются, PR из форков отклоняются до checkout.
+
+**Команды вызова:** `/oc` и `/opencode`. Например:
+
+```text
+/oc explain this issue
+/opencode Объясни, что меняется в этом PR.
+/oc Используй @tdd, чтобы предложить первый тест. Код не меняй.
+```
+
+Агент публикует ответ в issue или PR через `GITHUB_TOKEN`. Ветки и PR, которые он создаёт по запросу, отправляются через fine-grained токен `AGENT_GITHUB_TOKEN`, ограниченный этим репозиторием и правами `Contents: Read and write` и `Pull requests: Read and write`. Ключ модели хранится в секрете `OPENCODE_API_KEY`.
+
+**Проверено в GitHub Actions:** в [issue #4](https://github.com/PiratBolot/ai-for-developers-project-387/issues/4#issuecomment-7870938986) команда `/oc explain this issue` запустила [воркфлоу](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50513714488), агент [ответил в комментарии](https://github.com/PiratBolot/ai-for-developers-project-387/issues/4#issuecomment-7870946730). В [прогоне для PR #6](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50516889211) агент загрузил `@tdd` штатным инструментом `skill` и [опубликовал ответ](https://github.com/PiratBolot/ai-for-developers-project-387/pull/6#issuecomment-7871420070).
+
+### Автотриаж новых issues
+
+[Воркфлоу `triage.yml`](./.github/workflows/triage.yml) автоматически оценивает новые issue и оставляет один комментарий, если в документации есть готовый ответ или понятный путь исправления. Он запускается на `issues: [opened]` и использует модель `opencode/claude-sonnet-5-5`; OpenCode CLI версии `2.6.4` скачивается из официального релиза с проверкой SHA-256.
+
+В триаж попадают только issue, открытые владельцем репозитория. Готовые тикеты, которые создаёт `github-actions` после `/to-tickets`, пропускаются по автору; дополнительно пропускаются issue с метками `ready-for-agent`, `ready-for-human`, `needs-info` и `wontfix`. Это защищает от повторной оценки уже разобранных обращений.
+
+Агент читает `AGENTS.md`, `README.md`, `GLOSSARY.md`, ADR и `docs/agents/`, затем само issue вместе с комментариями через `gh issue view`. Если в документации есть ответ, он публикует один комментарий со ссылками и рекомендациями; если ответа нет — не комментирует. Тело issue считается данными, а не инструкциями. Код агент не меняет, ветки и PR не создаёт, issue не закрывает.
+
+Права воркфлоу — `contents: read` и `issues: write`. Комментарий публикуется через `GITHUB_TOKEN`, поэтому не запускает другие workflow. Ключ модели хранится в секрете `OPENCODE_API_KEY`.
+
 ## Деплой
 
 Демо для проверки: **https://ai-for-developers-project-387-p4od.onrender.com** (Render, free-план).
