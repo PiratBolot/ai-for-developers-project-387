@@ -8,7 +8,7 @@ ignores:
       comments, refuses fork pull requests before checkout, and checks out the
       default branch first. Same-repo PR branches are checked out by the agent
       only on a request from a trusted user; external paths are denied, the
-      GitHub token and OPENCODE_API_KEY are scoped to separate steps, and the
+      GitHub token and ROUTER_CHEAP_API_KEY are scoped to separate steps, and the
       job uses minimal permissions, timeout and per-issue concurrency.
     expires: "2027-06-19"
 

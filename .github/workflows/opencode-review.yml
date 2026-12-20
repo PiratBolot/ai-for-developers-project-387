@@ -34,7 +34,7 @@ jobs:
       statuses: read
       pull-requests: read
     env:
-      OPENCODE_MODEL: opencode/claude-sonnet-5-5
+      OPENCODE_MODEL: routercheap/gpt-6.1-sol
       OPENCODE_VERSION: 2.6.4
     defaults:
       run:
@@ -71,7 +71,7 @@ jobs:
       - name: Generate review
         timeout-minutes: 11
         env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          ROUTER_CHEAP_API_KEY: ${{ secrets.ROUTER_CHEAP_API_KEY }}
           GH_TOKEN: ${{ github.token }}
           OPENCODE_CONFIG_CONTENT: >-
             {"permissions":[
@@ -93,7 +93,7 @@ jobs:
             ]}
         run: |
           set -euo pipefail
-          test -n "$OPENCODE_API_KEY"
+          test -n "$ROUTER_CHEAP_API_KEY"
           test "$(opencode --version)" = "opencode v${OPENCODE_VERSION}"
           {
             printf 'Проведи независимое ревью PR #%s в %s на head SHA %s. Ответь по-русски в Markdown.\n' \

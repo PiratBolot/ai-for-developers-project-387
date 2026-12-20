@@ -105,7 +105,7 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
       NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
-      OPENCODE_MODEL: opencode/claude-sonnet-5-5
+      OPENCODE_MODEL: routercheap/gpt-6.1-sol
       OPENCODE_VERSION: 2.6.4
     defaults:
       run:
@@ -212,7 +212,7 @@ jobs:
         id: agent
         if: ${{ steps.origin.outputs.same_repo == 'true' }}
         env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          ROUTER_CHEAP_API_KEY: ${{ secrets.ROUTER_CHEAP_API_KEY }}
           # Комментарии идут через GITHUB_TOKEN: события от него не запускают
           # workflow, и ответ агента с /oc не вызывает агента снова.
           GH_TOKEN: ${{ github.token }}
@@ -227,7 +227,7 @@ jobs:
         run: |
           set -euo pipefail
           echo 'reason=infra' >> "$GITHUB_OUTPUT"
-          test -n "$OPENCODE_API_KEY"
+          test -n "$ROUTER_CHEAP_API_KEY"
           test "$(opencode --version)" = "opencode v${OPENCODE_VERSION}"
           {
             printf 'You are the coding agent of the repository %s, started by GitHub Actions.\n' "$GITHUB_REPOSITORY"
