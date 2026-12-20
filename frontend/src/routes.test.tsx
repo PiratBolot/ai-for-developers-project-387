@@ -13,7 +13,9 @@ vi.mock("@/lib/api", () => ({
   createMeetingType: vi.fn(),
   getAvailability: vi.fn().mockResolvedValue({ timezone: "Europe/Moscow" }),
   putAvailability: vi.fn(),
-  listSlots: vi.fn().mockResolvedValue({ date: "", timezone: "Europe/Moscow", starts: [] }),
+  listSlots: vi
+    .fn()
+    .mockResolvedValue({ date: "", timezone: "Europe/Moscow", starts: [], startsAt: [] }),
   createMeeting: vi.fn(),
   listMeetings: vi.fn().mockResolvedValue([]),
 }));
