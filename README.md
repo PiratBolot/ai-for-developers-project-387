@@ -130,6 +130,24 @@ hk install --mise
 
 **Проверено в GitHub Actions:** тестовое [issue #18](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18) (закрыто после проверки) получило [один комментарий агента](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18#issuecomment-7884343555) со ссылками на `AGENTS.md` и `mise.toml` — [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50608527849). Готовые тикеты #8–#14, созданные `github-actions` через `GITHUB_TOKEN`, событие `issues` не запускают и в триаж не попадают.
 
+### Регулярный Lighthouse-аудит
+
+[Воркфлоу `scheduled-lighthouse-audit`](https://github.com/PiratBolot/ai-for-developers-project-387/actions/workflows/opencode-audit.yml) каждую неделю запускает реальную проверку в понедельник в **03:17 UTC / 06:17 МСК** (`17 3 * * 1`). Для ручного запуска откройте **Actions → scheduled-lighthouse-audit → Run workflow**, выберите `main` и режим `live` (по умолчанию) или `fixture` (фиксированный учебный отчёт, который не подтверждает дефекты приложения). Оба режима используют общую группу параллельности; лимит задания — 20 минут.
+
+Для `live` задайте переменную репозитория `APP_URL` с базовым адресом из раздела [«Деплой»](#деплой). Для анализа OpenCode использует секрет `ROUTER_CHEAP_API_KEY`. Задание получает права `contents: read` и `issues: write`; шаги работы с issues передают встроенный `GITHUB_TOKEN` через `GH_TOKEN`. Отдельный PAT (`AGENT_GITHUB_TOKEN`) для аудита не нужен.
+
+После ограниченного ожидания готовности backend Lighthouse проверяет только главную страницу в desktop-профиле. Аудит не создаёт Встреч и не меняет данные. Issue создаётся только для новой конкретной ошибки из [списка проверок](./docs/audit-collector.md#collector-report-contract-schemaversion-1) с бинарной оценкой `0`, а низкий общий балл сам по себе не открывает задачу. Результат зависит от страницы и окружения запуска; аудит не заменяет E2E и не исправляет найденные проблемы автоматически.
+
+Отчёты пишутся в игнорируемый каталог `.audit-results/`. На странице прогона в **Artifacts** на 30 дней сохраняется `lighthouse-audit-<run_id>-<run_attempt>`: `lighthouse.json` и `lighthouse.html` для `live` или `fixture.json` для `fixture`, метаданные, вывод агента и доступная диагностика при сбое. Краткое доказательство и ссылка на прогон остаются в [issue-журнале #31](https://github.com/PiratBolot/ai-for-developers-project-387/issues/31) и в задачах по находкам после истечения срока артефактов. Повтор с тем же результатом ссылается из **Summary** на существующую запись журнала.
+
+**Проверено:** воркфлоу включён, все три ручных запуска из `main` (`d50910c`) завершились успешно. Для приёмки фактического запуска по расписанию ждать не требуется.
+
+- `live`: [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50648298120) · [артефакт](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50648298120/artifacts/17374663143). Lighthouse обнаружил отсутствие `meta description`; агент создал [issue #30](https://github.com/PiratBolot/ai-for-developers-project-387/issues/30) и записал результат в журнал.
+- `fixture`: [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50648833350) · [артефакт](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50648833350/artifacts/17375616284). Агент создал [учебный issue #32](https://github.com/PiratBolot/ai-for-developers-project-387/issues/32) и [комментарий в журнале](https://github.com/PiratBolot/ai-for-developers-project-387/issues/31#issuecomment-7890095955).
+- Повтор `fixture`: [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50649061128) · [артефакт](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50649061128/artifacts/17374763260). SHA-256 файлов `fixture.json` и `publication.json` совпали с первым учебным запуском. Остался один учебный issue, повторный комментарий не появился.
+
+Отдельно локальные тесты (`mise run audit:test`) проверяют, что валидный отчёт без ошибок из списка даёт `valid-no-findings`, а отсутствие или ошибка сбора данных даёт `no-data` с диагностикой в журнале и не считается успешным аудитом.
+
 ## Деплой
 
 Демо для проверки: **https://ai-for-developers-project-387-p4od.onrender.com** (Render, free-план).
