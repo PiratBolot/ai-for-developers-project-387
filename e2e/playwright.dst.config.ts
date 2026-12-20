@@ -36,6 +36,8 @@ const cases: Array<BookingCase & { name: string }> = [
 
 export default defineConfig<{ bookingCase: BookingCase }>({
   ...config,
+  outputDir: "test-results-dst",
+  reporter: [["list"]],
   testMatch: "booking.spec.ts",
   grep: /видит слоты в поясе браузера/,
   timeout: 15_000,
