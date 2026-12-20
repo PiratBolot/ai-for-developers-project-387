@@ -1,6 +1,6 @@
 ---
 mode: primary
-description: Analyzes saved Lighthouse evidence for scheduled issue publication.
+description: Analyzes saved Lighthouse evidence and publishes the audit through scoped GitHub tools.
 permissions:
   - action: '*'
     resource: '*'
@@ -8,14 +8,11 @@ permissions:
   - action: read
     resource: .audit-results/*
     effect: allow
-  - action: glob
+  - action: audit_gh_search
     resource: '*'
     effect: allow
-  - action: grep
+  - action: audit_gh_publish
     resource: '*'
-    effect: allow
-  - action: edit
-    resource: .audit-results/analysis.json
     effect: allow
   - action: question
     resource: '*'

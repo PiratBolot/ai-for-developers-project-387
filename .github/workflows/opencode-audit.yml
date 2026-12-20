@@ -62,12 +62,10 @@ jobs:
         timeout-minutes: 10
         run: node scripts/audit-collector.mjs
 
-      - name: Prepare publication, even after collection failure
+      - name: Validate collector input, even after collection failure
         id: prepare
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: timeout -k 5s 30s node scripts/audit-agent.mjs prepare
 
       - name: Install and configure OpenCode CLI
@@ -76,15 +74,16 @@ jobs:
         run: |
           bash scripts/install-opencode.sh
           mkdir -p .opencode/agents
-          cp .github/opencode.json .opencode/opencode.json
+          jq --slurp '.[0] * .[1]' .github/opencode.json .github/opencode-audit-mcp.json > .opencode/opencode.json
           cp .github/agents/audit.md .opencode/agents/audit.md
 
-      - name: Analyze validated evidence with OpenCode
+      - name: Analyze and publish validated evidence with OpenCode
         id: analyze
         if: ${{ success() && steps.prepare.outputs.status != 'no-data' }}
         timeout-minutes: 3
         env:
           ROUTER_CHEAP_API_KEY: ${{ secrets.ROUTER_CHEAP_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -u
           report_failure() {
@@ -97,20 +96,20 @@ jobs:
           trap report_failure EXIT
           : "${ROUTER_CHEAP_API_KEY:?Missing ROUTER_CHEAP_API_KEY}"
           test "$(opencode --version)" = "opencode v${OPENCODE_VERSION}"
-          timeout -k 5s 170s opencode run --standalone --auto --archived \
+          timeout -k 5s 170s opencode run --standalone --auto --archived --log-level none \
             --agent audit --model "$OPENCODE_MODEL" \
-            < .github/prompts/audit.md 2>&1 | tee .audit-results/agent.log
+            < .github/prompts/audit.md 2>&1 | node scripts/audit-mcp.mjs redact-log > .audit-results/agent.log
 
-      - name: Publish validated analysis or deterministic no-data diagnostic
-        id: publish
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && (steps.prepare.outputs.status == 'no-data' || steps.analyze.outcome == 'success') }}
+      - name: Publish deterministic no-data diagnostic
+        id: no-data
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.prepare.outputs.status == 'no-data' }}
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
-        run: timeout -k 5s 50s node scripts/audit-agent.mjs publish
+        run: timeout -k 5s 50s node scripts/audit-agent.mjs no-data
 
       - name: Verify durable publication
-        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.no-data.outcome == 'success' || steps.analyze.outcome == 'success') }}
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}

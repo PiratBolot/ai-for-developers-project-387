@@ -83,11 +83,27 @@ export async function readIssueHistory(repo, gh) {
   return issues;
 }
 
-export function verifyPublication(plan) {
+function publicationUrl(value, repo, { number, comment = false } = {}) {
+  const url = typeof value === 'string' && URL.canParse(value) && new URL(value);
+  const prefix = `/${repo.toLowerCase()}/issues/`;
+  if (!url || url.origin !== 'https://github.com' || url.username || url.password || url.search ||
+      !url.pathname.toLowerCase().startsWith(prefix)) {
+    throw new Error('GitHub did not return a publication URL for this repository');
+  }
+  const issue = url.pathname.slice(prefix.length);
+  if (!/^[1-9]\d*$/.test(issue) || (number && issue !== String(number)) ||
+      (comment ? !/^#issuecomment-[1-9]\d*$/.test(url.hash) : url.hash)) {
+    throw new Error('Unexpected GitHub issue or comment URL');
+  }
+  return url.href;
+}
+
+export function verifyPublication(plan, repo) {
   if (plan.findings.some(finding => !finding.existing)) throw new Error('Finding publication incomplete');
   if (!plan.journal || !plan.previousResult) throw new Error('Journal publication incomplete');
-  return { status: plan.status, resultUrl: plan.previousResult.html_url,
-    findingUrls: plan.findings.map(finding => finding.existing.html_url) };
+  return { status: plan.status,
+    resultUrl: publicationUrl(plan.previousResult.html_url, repo, { number: plan.journal.number, comment: plan.previousResult !== plan.journal }),
+    findingUrls: plan.findings.map(({ existing }) => publicationUrl(existing.html_url, repo, { number: existing.number })) };
 }
 
 async function readCollectorInput(outputDir, mode) {
@@ -159,12 +175,20 @@ function isEquivalentCandidate(issue, plan, finding) {
 }
 
 function readAnalysis(analysis, plan, issues) {
+  if (!analysis || typeof analysis !== 'object' || Object.keys(analysis).some(key => !['summary', 'findings'].includes(key))) {
+    throw new Error('Expected only a summary and selected findings');
+  }
   const summary = checkedText(analysis.summary, 'summary', 2_000);
   if (!Array.isArray(analysis.findings) || analysis.findings.length !== plan.findings.length) {
     throw new Error('OpenCode must analyze exactly the selected findings');
   }
   const claimedIssues = new Set();
   const warnings = [];
+  if (analysis.findings.some(entry => !entry || typeof entry !== 'object' ||
+      Object.keys(entry).some(key => !['auditId', 'title', 'evidence', 'action', 'existingIssueNumber'].includes(key)) ||
+      (entry.existingIssueNumber != null && (!Number.isSafeInteger(entry.existingIssueNumber) || entry.existingIssueNumber < 1)))) {
+    throw new Error('Invalid OpenCode finding fields');
+  }
   const findings = plan.findings.map(finding => {
     const matches = analysis.findings.filter(entry => entry.auditId === finding.auditId);
     if (matches.length !== 1) throw new Error(`Missing or duplicate analysis for ${finding.auditId}`);
@@ -193,11 +217,7 @@ function readAnalysis(analysis, plan, issues) {
 async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
   if (!runUrl || !artifact) throw new Error('A workflow run link and artifact name are required');
   const issuesEndpoint = `repos/${repo}/issues`;
-  const createIssue = async (title, body) => {
-    const url = (await gh(['issue', 'create', '--repo', repo, '--title', title, '--body', body])).trim();
-    if (!url) throw new Error('GitHub did not return a publication URL');
-    return url;
-  };
+  const createIssue = async (title, body) => publicationUrl(await gh(['issue', 'create', '--repo', repo, '--title', title, '--body', body]), repo);
 
   const educational = plan.mode === 'fixture';
   const fixtureNotice = educational ? '\n\nEDUCATIONAL synthetic input; not a confirmed application defect.' : '';
@@ -206,14 +226,13 @@ async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
   const context = `Mode: ${plan.mode}\n\nPage: ${plan.page ?? 'Unavailable'}${fixtureNotice}\n\nSource: ${source} in \`${artifact}\`. [Workflow run](${runUrl}).`;
   const results = [];
   for (const finding of analysis.findings) {
-    let issueUrl = finding.existing?.html_url;
+    let issueUrl = finding.existing && publicationUrl(finding.existing.html_url, repo, { number: finding.existing.number });
     let disposition = 'Existing task';
     if (!issueUrl && finding.equivalent) {
       const issue = finding.equivalent;
       const body = issue.body ? `${issue.body}\n\n${finding.marker}` : finding.marker;
       const adopted = JSON.parse(await gh(['api', '--method', 'PATCH', `${issuesEndpoint}/${issue.number}`, '-f', `body=${body}`]));
-      if (!adopted.html_url) throw new Error('GitHub did not return a publication URL');
-      issueUrl = adopted.html_url;
+      issueUrl = publicationUrl(adopted.html_url, repo, { number: issue.number });
     } else if (!issueUrl) {
       disposition = 'New finding';
       const title = `${educational ? '[EDUCATIONAL]' : '[Lighthouse]'} ${finding.title}`;
@@ -231,36 +250,44 @@ async function publishAudit({ plan, analysis, repo, gh, runUrl, artifact }) {
     'no-data': `Collection did not yield validated evidence; this run cannot assess or confirm fixes.\n\nReason:\n${error}`,
   };
   const body = `${plan.resultMarker}\n\nResult: **${plan.status}**\n\n${conclusions[plan.status]}\n\n${analysis.summary}\n\n${context}`;
-  if (plan.journal) await gh(['issue', 'comment', String(plan.journal.number), '--repo', repo, '--body', body]);
+  if (plan.journal) publicationUrl(await gh(['issue', 'comment', String(plan.journal.number), '--repo', repo, '--body', body]),
+    repo, { number: plan.journal.number, comment: true });
   else await createIssue('Scheduled Lighthouse audit journal', `${plan.journalMarker}\n\n${body}`);
 }
 
-export async function runAuditAgent({ phase, outputDir, repo, mode, gh, summaryPath, runUrl, artifact }) {
+export async function runAuditAgent({ phase, outputDir, repo, mode, gh, summaryPath, runUrl, artifact, draft, redact = value => value }) {
   await mkdir(outputDir, { recursive: true });
   try {
-    if (!['prepare', 'publish', 'verify'].includes(phase)) throw new Error('Expected prepare, publish or verify');
+    if (!['prepare', 'search', 'publish', 'no-data', 'verify'].includes(phase)) throw new Error('Unknown audit phase');
     const input = await readCollectorInput(outputDir, mode);
+    if (phase === 'prepare') return planAudit({ ...input, issues: [] });
+    if (input.metadata.status === 'no-data' && ['search', 'publish'].includes(phase)) throw new Error('No validated audit evidence');
+    if (phase === 'no-data' && input.metadata.status !== 'no-data') throw new Error('No-data fallback requires a failed collection');
     const issues = await readIssueHistory(repo, gh);
     const plan = planAudit({ ...input, issues });
-    if (phase === 'prepare') {
+    if (phase === 'search') {
       const issueHistory = issues
         .filter(issue => plan.findings.some(finding => !finding.existing && isEquivalentCandidate(issue, plan, finding)))
         .map(({ number, title, body, state }) => ({ number, title, body, state }));
-      await writeFile(join(outputDir, 'agent-plan.json'), JSON.stringify({ ...plan, issueHistory }, null, 2));
+      const search = { mode: plan.mode, page: plan.page, status: plan.status, issueHistory,
+        findings: plan.findings.map(({ auditId, existing }) => ({ auditId, existing: existing?.number ?? null })) };
+      await writeFile(join(outputDir, 'agent-plan.json'), redact(JSON.stringify(search, null, 2)));
+      return search;
     }
-    if (phase === 'publish') {
+    if (phase === 'publish' || phase === 'no-data') {
       const analysis = plan.status === 'no-data' ? {
         summary: 'No validated Lighthouse evidence to analyze.', findings: [], warnings: [],
-      } : readAnalysis(JSON.parse(await readFile(join(outputDir, 'analysis.json'), 'utf8')), plan, issues);
+      } : readAnalysis(draft, plan, issues);
+      if (phase === 'publish') await writeFile(join(outputDir, 'analysis.json'), JSON.stringify(draft, null, 2));
       const details = analysis.findings.map(finding => `### ${finding.auditId}\n\n${finding.evidence}\n\nProposed action: ${finding.action}`);
       if (plan.status === 'no-data') details.push(`Collection diagnostic: ${plan.error}`);
       await writeFile(join(outputDir, 'analysis.md'), `# ${plan.mode}: ${plan.status}\n\n${analysis.summary}\n\n${[...details, ...analysis.warnings].join('\n\n')}\n`);
       await publishAudit({ plan, analysis, repo, gh, runUrl: runUrl ?? input.metadata.runUrl, artifact });
     }
     if (phase === 'verify') {
-      await writeFile(join(outputDir, 'verified-plan.json'), JSON.stringify(plan, null, 2));
+      await writeFile(join(outputDir, 'verified-plan.json'), redact(JSON.stringify(plan, null, 2)));
       if (!(await readFile(join(outputDir, 'analysis.md'), 'utf8')).trim()) throw new Error('Empty analysis.md: agent analysis incomplete');
-      const publication = verifyPublication(plan);
+      const publication = verifyPublication(plan, repo);
       await writeFile(join(outputDir, 'publication.json'), JSON.stringify(publication, null, 2));
       const summary = `## OpenCode audit publication\n\nMode: ${plan.mode}${plan.mode === 'fixture' ? ' (EDUCATIONAL; not application evidence)' : ''}\n\nResult: ${plan.status}\n\n[Durable result](${publication.resultUrl})\n\n${publication.findingUrls.map(url => `- ${url}`).join('\n')}\n\nUnchanged results reuse the existing entry; no-data never confirms a fix.\n`;
       if (summaryPath) await writeFile(summaryPath, summary, { flag: 'a' });
@@ -268,27 +295,46 @@ export async function runAuditAgent({ phase, outputDir, repo, mode, gh, summaryP
     }
     return plan;
   } catch (error) {
-    await writeFile(join(outputDir, 'analysis-error.txt'), `${error.stack}\n`);
+    await writeFile(join(outputDir, 'analysis-error.txt'), redact(`${error.stack}\n`));
     throw error;
   }
 }
 
+export function auditOptions(env) {
+  const { ROUTER_CHEAP_API_KEY, GH_DEBUG, ...ghEnv } = env;
+  const credentials = [ROUTER_CHEAP_API_KEY, env.GH_TOKEN].filter(Boolean);
+  return {
+    outputDir: env.AUDIT_OUTPUT_DIR ?? '.audit-results', repo: env.GH_REPO,
+    mode: env.GITHUB_EVENT_NAME === 'schedule' ? 'live' : (env.AUDIT_MODE ?? 'live'),
+    summaryPath: env.GITHUB_STEP_SUMMARY,
+    runUrl: env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null,
+    artifact: env.GITHUB_RUN_ID ? `lighthouse-audit-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}` : null,
+    redact: text => credentials.reduce((value, secret) => value.replaceAll(secret, '[redacted]'), text),
+    gh: async args => {
+      if (!env.GH_TOKEN) throw new Error('GH_TOKEN is required for audit issue operations');
+      try {
+        return (await promisify(execFile)('gh', args, { env: { ...ghEnv, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
+          timeout: 30_000, maxBuffer: 32 * 1024 * 1024 })).stdout;
+      } catch {
+        throw new Error(`GitHub CLI failed during ${args[0] === 'issue' ? args[1] : args.includes('PATCH') ? 'marker adoption' : 'history lookup'}`);
+      }
+    },
+  };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const env = process.env;
+  const phase = process.argv[2];
+  const options = auditOptions(env);
   try {
-    const plan = await runAuditAgent({ phase: process.argv[2], outputDir: env.AUDIT_OUTPUT_DIR ?? '.audit-results',
-      repo: env.GH_REPO, mode: env.GITHUB_EVENT_NAME === 'schedule' ? 'live' : (env.AUDIT_MODE ?? 'live'),
-      summaryPath: env.GITHUB_STEP_SUMMARY,
-      runUrl: env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null,
-      artifact: env.GITHUB_RUN_ID ? `lighthouse-audit-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}` : null,
-      gh: async args => (await promisify(execFile)('gh', args, { timeout: 30_000, maxBuffer: 32 * 1024 * 1024 })).stdout,
-    });
-    if (process.argv[2] === 'prepare' && env.GITHUB_OUTPUT) {
+    if (!['prepare', 'no-data', 'verify'].includes(phase)) throw new Error('Expected prepare, no-data or verify');
+    const plan = await runAuditAgent({ phase, ...options });
+    if (phase === 'prepare' && env.GITHUB_OUTPUT) {
       await writeFile(env.GITHUB_OUTPUT, `status=${plan.status}\n`, { flag: 'a' });
     }
-    if (process.argv[2] === 'verify' && plan.status === 'no-data') process.exitCode = 2;
+    if (phase === 'verify' && plan.status === 'no-data') process.exitCode = 2;
   } catch (error) {
-    console.error(error);
+    console.error(options.redact(error.message));
     process.exitCode = 1;
   }
 }

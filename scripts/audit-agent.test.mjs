@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planAudit, readIssueHistory, verifyPublication, runAuditAgent } from './audit-agent.mjs';
+import { promisify } from 'node:util';
+import { auditOptions, planAudit, readIssueHistory, verifyPublication, runAuditAgent } from './audit-agent.mjs';
 import { collectAudit } from './audit-collector.mjs';
+import { auditMcp } from './audit-mcp.mjs';
 
 const metadata = {
   schemaVersion: 1, mode: 'live', educational: false, status: 'valid-findings',
@@ -77,14 +81,14 @@ test('partial publication retries find the created issue; completion requires du
   const created = { number: 40, body: first.findings[0].marker, html_url: 'https://github.com/owner/repo/issues/40' };
   const partial = planAudit({ metadata, findings, issues: [created] });
   assert.equal(partial.findings[0].existing.number, 40);
-  assert.throws(() => verifyPublication(partial), /journal/i);
+  assert.throws(() => verifyPublication(partial, 'owner/repo'), /journal/i);
   const complete = planAudit({ metadata, findings, issues: [created, {
     number: 41, body: `${first.journalMarker}\n${first.resultMarker}\nConcise proof and links`, html_url: 'https://github.com/owner/repo/issues/41',
   }] });
-  assert.equal(verifyPublication(complete).resultUrl, 'https://github.com/owner/repo/issues/41');
+  assert.equal(verifyPublication(complete, 'owner/repo').resultUrl, 'https://github.com/owner/repo/issues/41');
   assert.throws(() => verifyPublication(planAudit({ metadata, findings, issues: [{
     number: 41, body: `${first.journalMarker}\n${first.resultMarker}`,
-  }] })), /finding/i);
+  }] }), 'owner/repo'), /finding/i);
 });
 
 test('meaningful proof changes journal result, not issue identity; ordering does not', () => {
@@ -136,7 +140,6 @@ test('guard persists no-data diagnostics for missing input, verifies publication
   assert.equal(missing.status, 'no-data');
   assert.deepEqual(missing.findings, []);
   assert.match(missing.error, /metadata.json/);
-  assert.equal(JSON.parse(await readFile(join(outputDir, 'agent-plan.json'), 'utf8')).status, 'no-data');
   await writeFile(join(outputDir, 'metadata.json'), JSON.stringify(metadata));
   await writeFile(join(outputDir, 'findings.json'), JSON.stringify(findings));
   await writeFile(join(outputDir, 'lighthouse.json'), JSON.stringify({ requestedUrl: metadata.requestedUrl }));
@@ -148,9 +151,9 @@ test('guard persists no-data diagnostics for missing input, verifies publication
   await writeFile(join(outputDir, 'analysis.md'), 'Concrete evidence and proposed action, analyzed by OpenCode.');
   await runAuditAgent({ ...options, phase: 'verify', summaryPath });
   assert.match(await readFile(summaryPath, 'utf8'), /https:\/\/github.com\/owner\/repo\/issues\/41/);
-  const repeated = await runAuditAgent({ ...options, phase: 'prepare' });
-  assert.equal(repeated.previousResult.html_url, history[0].html_url);
-  await assert.rejects(runAuditAgent({ ...options, phase: 'prepare', gh: async () => { throw new Error('rate limited'); } }), /rate limited/);
+  const repeated = await runAuditAgent({ ...options, phase: 'search' });
+  assert.equal(repeated.findings[0].existing, 40);
+  await assert.rejects(runAuditAgent({ ...options, phase: 'search', gh: async () => { throw new Error('rate limited'); } }), /rate limited/);
   assert.match(await readFile(join(outputDir, 'analysis-error.txt'), 'utf8'), /rate limited/);
 });
 
@@ -173,15 +176,15 @@ test('collector-to-guard contract preserves fixture evidence and fails safely fo
   assert.notEqual(broken.fingerprint, valid.fingerprint);
 });
 
-test('publishing a reviewed fixture twice creates one finding and one journal without another write', async t => {
+test('model tool calls search and publish a fixture, recovering partial publication without duplicate writes', async t => {
   const outputDir = await mkdtemp(join(tmpdir(), 'audit-publication-'));
   t.after(() => rm(outputDir, { recursive: true, force: true }));
   await collectAudit({ mode: 'fixture', outputDir, runUrl: metadata.runUrl });
-  await writeFile(join(outputDir, 'analysis.json'), JSON.stringify({
-    summary: 'The synthetic report shows the document title audit failed.',
+  const analysis = {
+    summary: 'The synthetic report shows the document title audit failed. mock-provider-key',
     findings: [{ auditId: 'document-title', title: 'Missing document title',
-      evidence: 'Lighthouse gave document-title a score of 0.', action: 'Give the page a descriptive title.' }],
-  }));
+       evidence: 'Lighthouse gave document-title a score of 0.', action: 'Give the page a descriptive title. $(echo untrusted)' }],
+  };
   const issues = [];
   let failJournal = true;
   const gh = async args => {
@@ -193,20 +196,40 @@ test('publishing a reviewed fixture twice creates one finding and one journal wi
     issues.push({ number, title, body, html_url: `https://github.com/owner/repo/issues/${number}` });
     return `${issues.at(-1).html_url}\n`;
   };
-  const options = { outputDir, repo: 'owner/repo', mode: 'fixture', gh, artifact: 'lighthouse-audit-1-1' };
-  await assert.rejects(runAuditAgent({ ...options, phase: 'publish' }), /refused the journal/);
+  const { redact } = auditOptions({ ROUTER_CHEAP_API_KEY: 'mock-provider-key' });
+  const options = { outputDir, repo: 'owner/repo', mode: 'fixture', gh, redact, artifact: 'lighthouse-audit-1-1' };
+  async function simulateModel({ fail = false } = {}) {
+    const mcp = auditMcp(options);
+    const request = (method, params) => mcp({ jsonrpc: '2.0', id: 1, method, params });
+    const { result: { tools } } = await request('tools/list');
+    assert.deepEqual(tools.map(tool => tool.name), ['search', 'publish']);
+    const call = (name, args) => request('tools/call', { name, arguments: args });
+    assert.equal((await call('publish', analysis)).result.isError, true);
+    const search = await call('search', {});
+    assert.equal(search.result.isError, undefined);
+    assert.equal(JSON.parse(search.result.content[0].text).findings[0].auditId, 'document-title');
+    const rejected = await call('publish', { ...analysis, repo: 'other/repo' });
+    assert.equal(rejected.result.isError, true);
+    const publication = await call('publish', analysis);
+    if (fail) assert.equal(publication.result.isError, true);
+    else assert.equal(publication.result.isError, undefined);
+  }
+  await simulateModel({ fail: true });
   assert.equal(issues.length, 1);
   assert.match(await readFile(join(outputDir, 'analysis.md'), 'utf8'), /score of 0/);
   failJournal = false;
-  await runAuditAgent({ ...options, phase: 'publish' });
-  await runAuditAgent({ ...options, phase: 'publish' });
+  await simulateModel();
+  await simulateModel();
   assert.equal(issues.length, 2);
   assert.match(issues[0].title, /^\[EDUCATIONAL\]/);
   assert.match(issues[0].body, /document-title a score of 0/);
+  assert.match(issues[0].body, /\$\(echo untrusted\)/);
   assert.match(issues[0].body, /not a confirmed application defect/);
   assert.match(issues[1].body, /issues\/1/);
   assert.match(issues[1].body, /runs\/1/);
   assert.match(issues[1].body, /lighthouse-audit-1-1/);
+  assert.doesNotMatch(issues[1].body, /mock-provider-key/);
+  assert.doesNotMatch(await readFile(join(outputDir, 'analysis.json'), 'utf8'), /mock-provider-key/);
   await runAuditAgent({ ...options, phase: 'verify' });
 });
 
@@ -216,11 +239,11 @@ test('an unrelated nomination for /faq and document-titles does not suppress a n
   await writeFile(join(outputDir, 'metadata.json'), JSON.stringify(metadata));
   await writeFile(join(outputDir, 'findings.json'), JSON.stringify(findings));
   await writeFile(join(outputDir, 'lighthouse.json'), JSON.stringify({ requestedUrl: metadata.requestedUrl }));
-  await writeFile(join(outputDir, 'analysis.json'), JSON.stringify({
+  const draft = {
     summary: 'Lighthouse found a missing document title.',
     findings: [{ auditId: 'document-title', title: 'Missing document title', evidence: 'The audit scored 0.',
       action: 'Give the homepage a descriptive title.', existingIssueNumber: 27 }],
-  }));
+  };
   const issue = { number: 27, title: 'Fix document-titles', body: 'Page: https://calendar.example/faq',
     html_url: 'https://github.com/owner/repo/issues/27' };
   const writes = [];
@@ -230,7 +253,7 @@ test('an unrelated nomination for /faq and document-titles does not suppress a n
     return 'https://github.com/owner/repo/issues/28\n';
   };
   const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, artifact: 'lighthouse-audit-1-1' };
-  await runAuditAgent({ ...options, phase: 'publish' });
+  await runAuditAgent({ ...options, phase: 'publish', draft });
   assert.equal(writes.length, 2);
   assert.ok(writes.every(args => args[0] === 'issue' && args[1] === 'create'));
   assert.match(writes[0].at(-1), /lighthouse-finding:v1:live:.*:document-title/);
@@ -272,24 +295,21 @@ test('live issue search keeps an exact Markdown link and audit ID but excludes p
     return 'https://github.com/owner/repo/issues/10\n';
   };
   const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, artifact: 'lighthouse-audit-1-1' };
-  const plan = await runAuditAgent({ ...options, phase: 'prepare' });
-  const promptInput = JSON.parse(await readFile(join(outputDir, 'agent-plan.json'), 'utf8'));
+  const plan = planAudit({ metadata, findings, issues: [] });
+  const promptInput = await runAuditAgent({ ...options, phase: 'search' });
   assert.deepEqual(promptInput.issueHistory.map(issue => issue.number), [1, 10]);
 
-  await writeFile(join(outputDir, 'analysis.json'), JSON.stringify({
+  const draft = {
     summary: 'Lighthouse found a missing document title.',
     findings: [{ auditId: 'document-title', title: 'Missing document title', evidence: 'The audit scored 0.',
       action: 'Give the homepage a descriptive title.', existingIssueNumber: 1 }],
-  }));
-  await runAuditAgent({ ...options, phase: 'publish' });
+  };
+  await runAuditAgent({ ...options, phase: 'publish', draft });
   assert.equal(adoptedBody, `${equivalent.body}\n\n${plan.findings[0].marker}`);
-  const analysisPath = join(outputDir, 'analysis.json');
-  const analysis = JSON.parse(await readFile(analysisPath, 'utf8'));
-  analysis.findings[0].existingIssueNumber = 10;
-  await writeFile(analysisPath, JSON.stringify(analysis));
+  draft.findings[0].existingIssueNumber = 10;
   const semanticIssue = issues.find(issue => issue.number === 10);
   semanticIssue.html_url = 'https://github.com/owner/repo/issues/10';
-  await runAuditAgent({ ...options, phase: 'publish', gh: async args => {
+  await runAuditAgent({ ...options, phase: 'publish', draft, gh: async args => {
     if (args.includes('--paginate')) return JSON.stringify([[semanticIssue]]);
     if (args[2] === 'PATCH') {
       assert.equal(args[3], 'repos/owner/repo/issues/10');
@@ -320,13 +340,12 @@ test('the same journal records no data and a valid empty report as different res
     return `${comments.at(-1).html_url}\n`;
   };
   const options = { outputDir, repo: 'owner/repo', mode: 'live', gh, runUrl: metadata.runUrl,
-    artifact: 'lighthouse-audit-1-1', phase: 'publish' };
-  const saveAnalysis = summary => writeFile(join(outputDir, 'analysis.json'), JSON.stringify({ summary, findings: [] }));
+    artifact: 'lighthouse-audit-1-1' };
   await collectAudit({ mode: 'live', outputDir }); // missing APP_URL, no external request
-  await runAuditAgent(options);
+  await runAuditAgent({ ...options, phase: 'no-data' });
   // A missing key can leave no output; a failed provider can leave invalid output.
   await writeFile(join(outputDir, 'analysis.json'), 'malformed');
-  await runAuditAgent(options);
+  await runAuditAgent({ ...options, phase: 'no-data' });
   assert.equal(comments.length, 0);
   assert.match(issues[0].body, /\*\*no-data\*\*/);
   assert.match(issues[0].body, /APP_URL is required/);
@@ -338,11 +357,117 @@ test('the same journal records no data and a valid empty report as different res
   await writeFile(join(outputDir, 'metadata.json'), JSON.stringify({ ...metadata, status: 'valid-no-findings' }));
   await writeFile(join(outputDir, 'findings.json'), '[]');
   await writeFile(join(outputDir, 'lighthouse.json'), JSON.stringify({ requestedUrl: metadata.requestedUrl }));
-  await saveAnalysis('None of the selected audits failed.');
-  await runAuditAgent(options);
-  await runAuditAgent(options);
+  await assert.rejects(runAuditAgent({ ...options, phase: 'no-data' }), /requires a failed collection/);
+  const publish = { ...options, phase: 'publish', draft: { summary: 'None of the selected audits failed.', findings: [] } };
+  await runAuditAgent(publish);
+  await runAuditAgent(publish);
   assert.equal(issues.length, 1);
   assert.equal(comments.length, 1);
   assert.match(comments[0].body, /\*\*valid-no-findings\*\*/);
   assert.match(comments[0].body, /valid report had no failures among the selected audits/);
+});
+
+test('OpenCode dispatches the simulated provider’s scoped GH tool calls', {
+  skip: !process.env.AUDIT_OPENCODE_TEST_CLI,
+  timeout: 60_000,
+}, async t => {
+  const location = await mkdtemp(join(tmpdir(), 'audit-opencode-'));
+  t.after(() => rm(location, { recursive: true, force: true }));
+  const outputDir = join(location, '.audit-results');
+  await collectAudit({ mode: 'fixture', outputDir, runUrl: metadata.runUrl });
+  const statePath = join(location, 'mock-github.json');
+  await writeFile(statePath, JSON.stringify({ issues: [], calls: [] }));
+  const broker = `
+    import { createInterface } from 'node:readline';
+    import { readFile, writeFile } from 'node:fs/promises';
+    import { auditOptions } from ${JSON.stringify(new URL('./audit-agent.mjs', import.meta.url).href)};
+    import { serveAuditMcp } from ${JSON.stringify(new URL('./audit-mcp.mjs', import.meta.url).href)};
+    const gh = async args => {
+      const state = JSON.parse(await readFile(${JSON.stringify(statePath)}, 'utf8'));
+      state.calls.push(args.slice(0, 2));
+      let response;
+      if (args[0] === 'api' && args[1] === '--paginate') {
+        response = JSON.stringify([args.at(-1).includes('/comments?') ? [] : state.issues]);
+      } else if (args[0] === 'issue' && args[1] === 'create' && args[3] === 'owner/repo') {
+        const number = state.issues.length + 1;
+        response = 'https://github.com/owner/repo/issues/' + number;
+        state.issues.push({ number, body: args.at(-1), html_url: response });
+      } else throw Error('Unexpected gh invocation');
+      await writeFile(${JSON.stringify(statePath)}, JSON.stringify(state));
+      return response;
+    };
+    await serveAuditMcp(createInterface({ input: process.stdin }), { ...auditOptions(process.env), gh });
+  `;
+  const modelCalls = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    const tools = (body.tools ?? []).map(tool => tool.name);
+    const roleTools = body.input.filter(item => item.type === 'function_call_output').length;
+    if (tools.length) modelCalls.push({ tools, roleTools });
+    const name = roleTools === 0 ? 'audit_gh_search' : 'audit_gh_publish';
+    const args = roleTools === 0 ? {} : { summary: 'Synthetic missing document title.', findings: [
+      { auditId: 'document-title', title: 'Missing title', evidence: 'The synthetic audit gives a binary score of 0.', action: 'Supply a title.' },
+    ] };
+    const call = tools.includes(name) && roleTools < 2;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    let sequence = 0;
+    const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...data })}\n\n`);
+    const response = { id: `resp_${roleTools}`, object: 'response', created_at: 0, status: 'in_progress',
+      model: 'gpt-6.1-sol', output: [] };
+    send('response.created', { response });
+    let item;
+    if (call) {
+      item = { type: 'function_call', id: `fc_${name}`, call_id: `call_${name}`, name, arguments: '', status: 'in_progress' };
+      send('response.output_item.added', { output_index: 0, item });
+      item.arguments = JSON.stringify(args);
+      send('response.function_call_arguments.delta', { output_index: 0, item_id: item.id, delta: item.arguments });
+      send('response.function_call_arguments.done', { output_index: 0, item_id: item.id, name, arguments: item.arguments });
+    } else {
+      const part = { type: 'output_text', text: '', annotations: [] };
+      item = { type: 'message', id: 'msg_audit', role: 'assistant', content: [], status: 'in_progress' };
+      send('response.output_item.added', { output_index: 0, item });
+      send('response.content_part.added', { output_index: 0, content_index: 0, item_id: item.id, part });
+      part.text = 'Audit simulation finished.';
+      send('response.output_text.delta', { output_index: 0, content_index: 0, item_id: item.id, delta: part.text, logprobs: [] });
+      send('response.content_part.done', { output_index: 0, content_index: 0, item_id: item.id, part });
+      item.content = [part];
+    }
+    item.status = 'completed';
+    send('response.output_item.done', { output_index: 0, item });
+    send('response.completed', { response: { ...response, status: 'completed', output: [item],
+      usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
+    res.end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const config = JSON.parse(await readFile(new URL('../.github/opencode-audit-mcp.json', import.meta.url), 'utf8'));
+  await mkdir(join(location, 'scripts'));
+  await writeFile(join(location, 'scripts', 'audit-mcp.mjs'), broker);
+  const shared = JSON.parse(await readFile(new URL('../.github/opencode.json', import.meta.url), 'utf8'));
+  const provider = shared.providers.routercheap;
+  provider.settings.baseURL = `http://127.0.0.1:${server.address().port}/v1`;
+  const agents = join(location, '.opencode', 'agents');
+  await mkdir(agents, { recursive: true });
+  await writeFile(join(agents, 'audit.md'), await readFile(new URL('../.github/agents/audit.md', import.meta.url)));
+  await writeFile(join(location, '.opencode', 'opencode.json'), JSON.stringify({ ...shared, ...config }));
+  const env = { ...process.env, ROUTER_CHEAP_API_KEY: 'mock-provider-key', GH_TOKEN: 'mock-github-token',
+    AUDIT_MODE: 'fixture', AUDIT_OUTPUT_DIR: outputDir, GH_REPO: 'owner/repo', GITHUB_REPOSITORY: 'owner/repo',
+    GITHUB_SERVER_URL: 'https://github.com', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
+    XDG_CONFIG_HOME: location, XDG_DATA_HOME: location, XDG_STATE_HOME: location, XDG_CACHE_HOME: location };
+  const prompt = await readFile(new URL('../.github/prompts/audit.md', import.meta.url));
+  for (let run = 0; run < 2; run += 1) {
+    const result = promisify(execFile)(process.env.AUDIT_OPENCODE_TEST_CLI,
+      ['run', '--standalone', '--auto', '--archived', '--log-level', 'none', '--agent', 'audit', '--model', 'routercheap/gpt-6.1-sol'],
+      { cwd: location, env, timeout: 25_000 });
+    result.child.stdin.end(prompt);
+    const { stdout, stderr } = await result;
+    const { issues, calls } = JSON.parse(await readFile(statePath, 'utf8'));
+    assert.equal(issues.length, 2, `${stdout}\n${stderr}\n${JSON.stringify(modelCalls)}`);
+    assert.equal(calls.filter(([verb]) => verb === 'issue').length, 2);
+  }
+  assert.equal(modelCalls.filter(({ roleTools }) => roleTools === 2).length, 2);
+  assert.ok(modelCalls.every(({ tools }) => tools.includes('audit_gh_search') && tools.includes('audit_gh_publish') &&
+    !tools.some(tool => ['shell', 'bash', 'execute', 'edit', 'write', 'question'].includes(tool))));
 });

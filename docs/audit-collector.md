@@ -11,8 +11,8 @@ publication (#27) also journals failed collection without calling OpenCode.
 Schedule always forces `live`, also at the collector CLI boundary. A single fixed concurrency
 group queues both modes without cancelling a running audit. The job has a 20-minute limit;
 mise setup and CLI installation are each limited to 2 minutes, and collection to 10.
-Preparation is bounded to 30 seconds, the agent to 170 seconds, publication to 50 seconds,
-and verification to 25 seconds (each with up to 5 seconds kill grace). This leaves
+Input validation is bounded to 30 seconds, the agent including GitHub operations to 170 seconds,
+the no-data fallback to 50 seconds, and verification to 25 seconds (each with up to 5 seconds kill grace). This leaves
 approximately a minute for checkout, other short steps and upload. Hard runner termination
 still cannot guarantee artifact upload.
 
@@ -34,7 +34,7 @@ Lighthouse report records environment/config settings. Chrome/runner and live co
 can change, so results are not bit-for-bit reproducible; this is not a performance gate.
 
 Raw reports, logs and agent output live in ignored `.audit-results/` inside the
-checkout so the existing agent external-directory restriction need not be relaxed.
+checkout, the only directory the agent can read.
 The artifact `lighthouse-audit-<run_id>-<run_attempt>` is retained **30 days** and uploaded
 with `always()`, including partial `.report.json`/`.report.html` and logs after failures.
 There is a setup diagnostic before tool installation. No working report is committed.
@@ -93,36 +93,38 @@ are no data. Low category/performance scores alone must **not** create an issue.
 ## Analysis and publication
 
 The workflow shares the checksum-verified OpenCode CLI installer with triage and runs
-the same model.
+the same model (`routercheap/gpt-6.1-sol`).
 The full trusted instruction is `.github/prompts/audit.md`, passed on stdin to
-`opencode run`, separately from untrusted report/issue data. The audit agent cannot ask
-questions, run shell commands, or write outside its single JSON output. The job needs
-`contents: read` and `issues: write`. `ROUTER_CHEAP_API_KEY` is passed to OpenCode, and
-`GH_TOKEN=GITHUB_TOKEN` is passed to the workflow's `gh` commands. The OpenCode process
-does not receive `GH_TOKEN`. Issues created with this token do not trigger issue triage.
+`opencode run`, separately from untrusted report/issue data. The audit agent's permissions
+allow reads under `.audit-results/` and two tools, `audit_gh_search` and `audit_gh_publish`.
+Shell, file edits, arbitrary network requests, and interactive `question` are denied.
+The job needs `contents: read` and `issues: write`. The agent step receives
+`ROUTER_CHEAP_API_KEY` and `GH_TOKEN=${{ github.token }}` (Actions' `GITHUB_TOKEN`).
+The token authenticates the local GitHub tools without a model-visible token argument;
+only the agent step needs the model key, and `gh` subprocesses do not inherit it. Issues
+created with this token do not trigger issue triage.
 
-The wording «агент через gh» in #25 is implemented through the workflow publisher:
-OpenCode supplies the decision and evidence, and only the publisher calls `gh` after
-validation. A literal tool call would require a separate credential-holding broker
-to keep the token out of the OpenCode process and limit each request to this audit's
-validated writes. The workflow keeps the current token boundary and independently
-verifies publication; a literal agent call remains an owner decision.
-
-OpenCode reads the validated status and relevant evidence, then authors `analysis.json`
-with the summary, finding titles, concrete evidence and proposed actions. The workflow
-validates that output, renders `analysis.md`, and publishes findings and the journal
-through `gh issue create` and `gh issue comment`. It reuses closed issues without reopening
-them. OpenCode can nominate a markerless live task. The publisher requires a normalized
+`scripts/audit-mcp.mjs` connects OpenCode's two tool calls to fixed `gh` commands using
+argument arrays, with the repository taken from the workflow. The model cannot supply
+a command, repository, arbitrary issue body, marker, or filesystem path. It calls
+`audit_gh_search` (`gh api` to load issue history) and then `audit_gh_publish` with a
+summary and one structured analysis per selected audit. The tool refreshes history,
+validates the analysis, preserves `analysis.json` and `analysis.md`, then invokes
+`gh issue create` for new findings and the first journal entry, or `gh issue comment`
+for changed journal results. A valid empty audit also needs this tool call to record its
+outcome. Closed issues are reused without reopening them. OpenCode can nominate a
+markerless live task from the search results. The guard requires a normalized
 homepage URL or an explicit homepage reference, together with the exact audit ID or a
 specific matching symptom. A different URL on the same application host rules out
 adoption. An uncorroborated nomination is recorded in `analysis.md` and does not block the
-new finding. The publisher uses `gh api` for the body-only edit that appends a marker to
-an adopted issue, with a structured URL response. Fixture
+new finding. A corroborated nomination gets a body-only marker append via a fixed
+`gh api` call; this does not edit the existing issue's prose. Fixture
 titles start `[EDUCATIONAL]` and explicitly disclose that the evidence is synthetic.
 Evidence, page, proposed action, source filename, artifact name and run link are stored
 in issue text, where they remain accessible after the artifact expires.
 
-`scripts/audit-agent.mjs prepare` reads the collector output and GitHub history:
+`scripts/audit-agent.mjs prepare` validates the collector files without the model or GitHub.
+The same report and identity rules apply in both agent tools and in verification:
 
 - Reads metadata first; ignores partial findings for `no-data`. Missing/malformed input,
   unreadable JSON source, invalid contract or mode mismatch becomes explicit no-data.
@@ -149,24 +151,27 @@ in issue text, where they remain accessible after the artifact expires.
   in the journal is reused, even after an intervening result. Known tasks receive no
   routine comments; changed proof is summarized in the journal instead.
 
-`scripts/audit-agent.mjs publish` refreshes the plan immediately before publication.
-If an issue write fails or times out it stops; the next workflow attempt refreshes
-history before writing, so a task created before a journal failure is reused, including
-if it has since been closed. Both triggers share the workflow concurrency group.
+The tool accepts one publication attempt per session after a successful search. If a write
+fails or times out, the next workflow attempt refreshes history before writing, so a task
+created before a journal failure is reused, including if it has since been closed. Both
+triggers share the workflow concurrency group.
 
 `scripts/audit-agent.mjs verify` reads GitHub again, requires nonempty local `analysis.md`,
 all expected finding markers and the durable journal result marker, writes `publication.json`
 and links the existing result in the Actions summary. A missing publication is an error,
 even when the OpenCode CLI returns success. Verification exits 2 for no-data
 **even when its diagnostic journal entry was successfully published**. No-data never
-removes findings or confirms a fix. The publisher writes deterministic no-data diagnostics
-without an OpenCode install, provider key, or `analysis.json`. A GitHub outage can prevent a journal entry; local
-reasoning, `analysis-error.txt`, `analysis-step-error.txt` and available source data remain
-in the artifact instead. A model failure is analysis/publication failure, not no-findings.
+removes findings or confirms a fix. The separate workflow fallback only runs for `no-data`,
+including when OpenCode is unavailable; it writes diagnostic journal entries without
+the CLI, provider key or `analysis.json`. When collection succeeded but the model is
+unavailable, the job fails analysis and preserves the evidence. A GitHub outage can
+prevent a journal entry; available source data, analysis, and local failure diagnostics
+are still uploaded.
 
-Other artifact files: `agent-plan.json` (pre-analysis plan), `verified-plan.json`
-(post-publication history), and `agent.log` (available streamed CLI output). The artifact
-is limited to `.audit-results/`; no working report or publication output is committed.
+Other artifact files: `agent-plan.json` (search result), `verified-plan.json`
+(post-publication history), and `agent.log` (CLI output filtered for the agent step's
+credential values). Debug logs, credential configuration and raw `gh` error output
+are not uploaded. The artifact is limited to `.audit-results/`.
 
 ## Checks and #28 handoff
 
@@ -175,10 +180,13 @@ Node built-ins and temporary directories. Tests cover stable IDs despite title/t
 format changes, mode separation, closed duplicates, all history/comment pages, unchanged
 journal reuse, meaningful proof changes, missing/damaged evidence, empty-valid vs no-data,
 no-data without model output, human-written nominations and mismatched pages or audit IDs,
-GitHub failures, incomplete publication and two fixture publications with only one write
-per finding and journal. `mise run workflows:lint` checks the Actions configuration; shellcheck coverage
-depends on shellcheck being installed. These checks do not test model decisions or actually
-publish issues. Model/API/runner behavior remains an explicit acceptance limitation.
+GitHub failures and partial publication. A simulated model invokes the two scoped tools
+with mocked `gh`, checking that repeated fixture runs make only one finding and journal
+write. Set `AUDIT_OPENCODE_TEST_CLI` to an absolute path to OpenCode 2.6.4 when running
+`mise run audit:test` to also exercise actual CLI tool dispatch with a local mock provider
+and mocked GitHub history. `mise run workflows:lint` checks the Actions configuration;
+shellcheck coverage depends on shellcheck being installed. Real provider and GitHub
+publication remain part of #28.
 
 For #28, after separately authorized publication to main and repository configuration:
 run fixture twice, compare finding/journal issue and comment counts and follow the reused
