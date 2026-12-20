@@ -108,6 +108,8 @@ hk install --mise
 
 Права воркфлоу — `contents: read` и `issues: write`. Комментарий публикуется через `GITHUB_TOKEN`, поэтому не запускает другие workflow. Ключ модели хранится в секрете `OPENCODE_API_KEY`.
 
+**Проверено в GitHub Actions:** тестовое [issue #18](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18) получило [один комментарий агента](https://github.com/PiratBolot/ai-for-developers-project-387/issues/18#issuecomment-7884343555) со ссылками на `AGENTS.md` и `mise.toml` — [прогон](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50608527849). Тестовое [issue #19](https://github.com/PiratBolot/ai-for-developers-project-387/issues/19) с меткой `ready-for-agent` пропущено: [прогон завершился `skipped`](https://github.com/PiratBolot/ai-for-developers-project-387/actions/runs/50608642658), комментариев нет. Готовые тикеты #8–#14 от `github-actions` тоже не попадают в триаж — они созданы ботом и помечены `ready-for-agent`. Тестовые issue #18 и #19 закрыты после проверки.
+
 ## Деплой
 
 Демо для проверки: **https://ai-for-developers-project-387-p4od.onrender.com** (Render, free-план).
